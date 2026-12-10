@@ -1,8 +1,11 @@
-﻿namespace LightningDB;
+﻿using System;
+
+namespace LightningDB;
 
 /// <summary>
 /// Transaction open mode
 /// </summary>
+[Flags]
 public enum TransactionBeginFlags
 {
     /// <summary>

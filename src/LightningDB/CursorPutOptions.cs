@@ -1,8 +1,11 @@
-﻿namespace LightningDB;
+﻿using System;
+
+namespace LightningDB;
 
 /// <summary>
 /// Special options for cursor put operation.
 /// </summary>
+[Flags]
 public enum CursorPutOptions
 {
     /// <summary>

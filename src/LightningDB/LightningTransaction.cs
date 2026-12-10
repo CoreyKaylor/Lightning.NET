@@ -45,7 +45,7 @@ public sealed class LightningTransaction : IDisposable
     {
         Environment = environment ?? throw new ArgumentNullException(nameof(environment));
         ParentTransaction = parent;
-        IsReadOnly = flags == TransactionBeginFlags.ReadOnly;
+        IsReadOnly = (flags & TransactionBeginFlags.ReadOnly) != 0;
         State = LightningTransactionState.Ready;
 
         var parentHandle = parent?._handle ?? default(nint);

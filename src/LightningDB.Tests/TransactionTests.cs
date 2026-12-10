@@ -750,4 +750,15 @@ public class TransactionTests : TestBase
             exact.ShouldBe("a value longer than one byte"u8.ToArray());
         });
     }
+
+    public void combined_readonly_transaction_flags_still_mark_transaction_readonly()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly | TransactionBeginFlags.NoSync);
+        tx.IsReadOnly.ShouldBeTrue();
+        tx.Reset();
+        tx.Renew().ShouldBe(MDBResultCode.Success);
+    }
 }
