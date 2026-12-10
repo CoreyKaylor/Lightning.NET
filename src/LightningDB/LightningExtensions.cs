@@ -86,6 +86,8 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static CursorDuplicateValuesEnumerable AllValuesFor(this LightningCursor cursor, byte[] key)
     {
+        ArgumentNullException.ThrowIfNull(cursor);
+        ArgumentNullException.ThrowIfNull(key);
         return cursor.AllValuesFor(key.AsSpan());
     }
 
@@ -98,9 +100,12 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static CursorDuplicateValuesEnumerable AllValuesFor(this LightningCursor cursor, ReadOnlySpan<byte> key)
     {
-        var result = cursor.Set(key);
+        ArgumentNullException.ThrowIfNull(cursor);
+        var result = cursor.Set(key, out var firstValue);
         result.ThrowOnReadError();
-        return new CursorDuplicateValuesEnumerable(cursor);
+        return result == MDBResultCode.Success
+            ? new CursorDuplicateValuesEnumerable(cursor, firstValue)
+            : default;
     }
 
     /// <summary>

@@ -863,4 +863,50 @@ public class CursorTests : TestBase
             result.ShouldBe(MDBResultCode.BadCommand);
         }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
     }
+
+    public void all_values_for_missing_key_returns_empty_on_empty_database()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            var count = 0;
+            foreach (var _ in c.AllValuesFor("missing"u8))
+                count++;
+
+            count.ShouldBe(0);
+        }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
+    }
+
+    public void all_values_for_missing_key_returns_empty_when_other_keys_exist()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            c.Put("key2"u8, "v1"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+            c.Put("key2"u8, "v2"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+            c.Put("key4"u8, "v3"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+
+            // Missing key before, between, and after existing keys must all yield 0 items
+            c.AllValuesFor("key1"u8).Select(v => v.CopyToNewArray()).ToArray().ShouldBeEmpty();
+            c.AllValuesFor("key3"u8).Select(v => v.CopyToNewArray()).ToArray().ShouldBeEmpty();
+            c.AllValuesFor("key5"u8).Select(v => v.CopyToNewArray()).ToArray().ShouldBeEmpty();
+        }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
+    }
+
+    public void all_values_for_single_value_key_returns_one_item()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            c.Put("onlyOne"u8, "val"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+            c.Put("other"u8, "otherVal"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+
+            var values = c.AllValuesFor("onlyOne"u8).Select(v => v.CopyToNewArray()).ToArray();
+            values.Length.ShouldBe(1);
+            values[0].ShouldBe("val"u8.ToArray());
+        }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
+    }
 }

@@ -68,14 +68,16 @@ public readonly struct CursorEnumerable : IEnumerable<(MDBValue key, MDBValue va
 /// </summary>
 public readonly struct CursorDuplicateValuesEnumerable : IEnumerable<MDBValue>
 {
-    private readonly LightningCursor _cursor;
+    private readonly LightningCursor? _cursor;
+    private readonly MDBValue _firstValue;
 
-    internal CursorDuplicateValuesEnumerable(LightningCursor cursor)
+    internal CursorDuplicateValuesEnumerable(LightningCursor cursor, MDBValue firstValue)
     {
         _cursor = cursor;
+        _firstValue = firstValue;
     }
 
-    public Enumerator GetEnumerator() => new(_cursor);
+    public Enumerator GetEnumerator() => new(_cursor, _firstValue);
 
     IEnumerator<MDBValue> IEnumerable<MDBValue>.GetEnumerator() => GetEnumerator();
 
@@ -83,26 +85,31 @@ public readonly struct CursorDuplicateValuesEnumerable : IEnumerable<MDBValue>
 
     public struct Enumerator : IEnumerator<MDBValue>
     {
-        private readonly LightningCursor _cursor;
+        private readonly LightningCursor? _cursor;
+        private readonly MDBValue _firstValue;
         private MDBValue _current;
         private bool _started;
 
-        internal Enumerator(LightningCursor cursor)
+        internal Enumerator(LightningCursor? cursor, MDBValue firstValue)
         {
             _cursor = cursor;
+            _firstValue = firstValue;
             _current = default;
             _started = false;
         }
 
         public bool MoveNext()
         {
+            if (_cursor is null)
+                return false;
+
             if (!_started)
             {
                 _started = true;
-                _current = _cursor.GetCurrent().value;
+                _current = _firstValue;
                 return true;
             }
-            var (resultCode, _, value) = _cursor.NextDuplicate();
+            var resultCode = _cursor.NextDuplicateValue(out var value);
             if (resultCode == MDBResultCode.Success)
             {
                 _current = value;

@@ -300,6 +300,23 @@ public class LightningCursor : IDisposable
         }
     }
 
+    internal unsafe MDBResultCode Set(ReadOnlySpan<byte> key, out MDBValue value)
+    {
+        fixed (byte* keyPtr = key)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            value = default;
+            return mdb_cursor_get(_handle, ref mdbKey, ref value, CursorOperation.Set);
+        }
+    }
+
+    internal MDBResultCode NextDuplicateValue(out MDBValue value)
+    {
+        var mdbKey = default(MDBValue);
+        value = default;
+        return mdb_cursor_get(_handle, ref mdbKey, ref value, CursorOperation.NextDuplicate);
+    }
+
     private (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(CursorOperation operation, byte[] key, byte[] value)
     {
         return Get(operation, key.AsSpan(), value.AsSpan());
