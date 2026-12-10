@@ -599,10 +599,46 @@ public class CursorTests : TestBase
         // Renew cursor with new transaction
         var result = cursor.Renew(tx2);
         result.ShouldBe(MDBResultCode.Success);
+        cursor.Transaction.ShouldBeSameAs(tx2);
         
         // Verify cursor is usable with new transaction
         var (resultCode, _, _) = cursor.First();
         resultCode.ShouldBe(MDBResultCode.NotFound);
+
+        // Parameterless Renew() should now renew against tx2 after reset/renew
+        tx2.Reset();
+        tx2.Renew().ShouldBe(MDBResultCode.Success);
+        cursor.Renew().ShouldBe(MDBResultCode.Success);
+        cursor.Transaction.ShouldBeSameAs(tx2);
+    }
+
+    public void should_dispose_readonly_cursor_after_transaction_reset()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+        using var db = tx.OpenDatabase();
+        var cursor = tx.CreateCursor(db);
+
+        tx.Reset();
+
+        Should.NotThrow(() => cursor.Dispose());
+    }
+
+    public void should_dispose_write_cursor_while_transaction_prepared()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using var tx = env.BeginTransaction();
+        using var db = tx.OpenDatabase();
+        var cursor = tx.CreateCursor(db);
+        cursor.Put("k"u8, "v"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+
+        tx.Prepare().ShouldBe(MDBResultCode.Success);
+        Should.NotThrow(() => cursor.Dispose());
+        tx.Commit().ShouldBe(MDBResultCode.Success);
     }
     
     public void should_put_with_span_parameters()

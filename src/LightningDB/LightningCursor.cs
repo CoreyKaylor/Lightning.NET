@@ -52,12 +52,17 @@ public class LightningCursor : IDisposable
 
         Database = db;
         Transaction = txn;
+
+        // Write-transaction cursors are tracked by LMDB and freed when the transaction ends;
+        // closing them from the finalizer thread would race with txn->mt_cursors.
+        if (!txn.IsReadOnly)
+            GC.SuppressFinalize(this);
     }
 
     /// <summary>
     /// Cursor's transaction.
     /// </summary>
-    public LightningTransaction Transaction { get; }
+    public LightningTransaction Transaction { get; private set; }
     /// <summary>
     /// The database that the cursor is associated with.
     /// </summary>
@@ -537,7 +542,10 @@ public class LightningCursor : IDisposable
         if (!txn.IsReadOnly)
             throw new InvalidOperationException("Can't renew cursor on non-readonly transaction");
 
-        return mdb_cursor_renew(txn._handle, _handle);
+        var result = mdb_cursor_renew(txn._handle, _handle);
+        if (result == MDBResultCode.Success)
+            Transaction = txn;
+        return result;
     }
 
     /// <summary>
@@ -556,14 +564,15 @@ public class LightningCursor : IDisposable
 
     private bool ShouldCloseCursor()
     {
-        return Database.IsOpened &&
-               Transaction.State == LightningTransactionState.Ready;
-    }
-
-    private bool CheckReadOnly()
-    {
-        return Transaction.IsReadOnly && Database.IsOpened &&
-               Transaction.State != LightningTransactionState.Ready;
+        // For read-only transactions: Reset does not free the native MDB_txn, so closing
+        // is safe in Ready or Reset. Once Done/Released, mdb_txn_end has freed MDB_txn;
+        // in LMDB 1.0 (MDB_RPAGE_CACHE=1) mdb_cursor_close invokes MDB_CURSOR_UNREF which
+        // dereferences mc->mc_txn->mt_env, so we must not call it on a freed transaction.
+        // For write transactions: LMDB tracks cursors and frees them on Commit/Abort (Done/Released),
+        // so we only close explicitly while the transaction is still Ready or Prepared.
+        return Transaction.IsReadOnly
+            ? Transaction.State is LightningTransactionState.Ready or LightningTransactionState.Reset
+            : Transaction.State is LightningTransactionState.Ready or LightningTransactionState.Prepared;
     }
 
     /// <summary>
@@ -576,11 +585,14 @@ public class LightningCursor : IDisposable
             return;
         _disposed = true;
         if (!Database.Environment.IsOpened)
-            throw new InvalidOperationException("A database must be disposed before closing the environment");
+            throw new InvalidOperationException("A cursor must be disposed before closing the environment");
 
-        if (CheckReadOnly() && !disposing)
+        if (!disposing)
         {
-            throw new InvalidOperationException("The LightningCursor in a read-only transaction must be disposed explicitly.");
+            if (Transaction.IsReadOnly)
+                throw new InvalidOperationException("The LightningCursor in a read-only transaction must be disposed explicitly.");
+            _handle = default;
+            return;
         }
 
         if (ShouldCloseCursor())
@@ -589,8 +601,7 @@ public class LightningCursor : IDisposable
         }
         _handle = default;
 
-        if(disposing)
-            GC.SuppressFinalize(this);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>
