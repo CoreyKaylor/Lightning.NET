@@ -250,7 +250,7 @@ public sealed class LightningEnvironment : IDisposable
     {
         get
         {
-            mdb_env_stat(_handle, out var nativeStat);
+            mdb_env_stat(_handle, out var nativeStat).ThrowOnError();
             return new Stats
             {
                 BranchPages = nativeStat.ms_branch_pages,
@@ -270,7 +270,7 @@ public sealed class LightningEnvironment : IDisposable
     {
         get
         {
-            mdb_env_info(_handle, out var nativeInfo);
+            mdb_env_info(_handle, out var nativeInfo).ThrowOnError();
             return new EnvironmentInfo
             {
                 MapSize = nativeInfo.me_mapsize,
@@ -673,18 +673,18 @@ public sealed class LightningEnvironment : IDisposable
         if(!disposing)
             throw new InvalidOperationException("The LightningEnvironment was not disposed and cannot be reliably dealt with from the finalizer");
 
-        if (IsOpened)
+        if (_handle != 0)
         {
             mdb_env_close(_handle);
-            IsOpened = false;
+            _handle = 0;
         }
+        IsOpened = false;
 
         //must outlive mdb_env_close: native code may invoke the page callbacks
         //and read the key memory until the environment is closed
         _pageCallbacks?.Dispose();
         _pageCallbacks = null;
 
-        _handle = 0;
         GC.SuppressFinalize(this);
     }
 

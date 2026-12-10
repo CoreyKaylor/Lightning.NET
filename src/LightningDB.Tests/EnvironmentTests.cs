@@ -537,4 +537,31 @@ public class EnvironmentTests : TestBase
 
         new FileInfo(incrementalFile).Length.ShouldBeGreaterThan(0);
     }
+
+    public void disposing_unopened_or_failed_open_environment_closes_handle_cleanly()
+    {
+        // Unopened environment
+        using (var unopened = CreateEnvironment())
+        {
+            unopened.IsOpened.ShouldBeFalse();
+        }
+
+        // Environment where Open fails (ReadOnly + NoSubDir on nonexistent file)
+        var missingPath = Path.Combine(TempPath(), "does-not-exist.mdb");
+        using var failed = new LightningEnvironment(missingPath);
+        Should.Throw<LightningException>(() => failed.Open(EnvironmentOpenFlags.ReadOnly | EnvironmentOpenFlags.NoSubDir));
+        failed.IsOpened.ShouldBeFalse();
+        Should.NotThrow(() => failed.Dispose());
+        Should.NotThrow(() => failed.Dispose());
+    }
+
+    public void environment_stats_and_info_throw_after_dispose()
+    {
+        var env = CreateEnvironment();
+        env.Open();
+        env.Dispose();
+
+        Should.Throw<LightningException>(() => _ = env.EnvironmentStats);
+        Should.Throw<LightningException>(() => _ = env.Info);
+    }
 }
