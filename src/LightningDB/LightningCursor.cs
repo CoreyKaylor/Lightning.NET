@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Buffers;
-using System.Runtime.CompilerServices;
 
 using static LightningDB.Native.Lmdb;
 
@@ -384,45 +383,60 @@ public class LightningCursor : IDisposable
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
     public unsafe MDBResultCode Put(byte[] key, byte[][] values)
     {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(values);
+
         const int StackAllocateLimit = 256;
 
-        var overallLength = 0;
-        for (var i = 0; i < values.Length; i++)
-            overallLength += values[i].Length;
+        var elementSize = 0;
+        if (values.Length > 0)
+        {
+            ArgumentNullException.ThrowIfNull(values[0], nameof(values));
+            elementSize = values[0].Length;
+            for (var i = 1; i < values.Length; i++)
+            {
+                ArgumentNullException.ThrowIfNull(values[i], nameof(values));
+                if (values[i].Length != elementSize)
+                    throw new ArgumentException(
+                        "All values must have the same length when putting multiple values.",
+                        nameof(values));
+            }
+        }
+
+        var overallLength = checked(values.Length * elementSize);
 
         //the idea here is to gain some perf by stackallocating the buffer to
-        //hold the contiguous keys
+        //hold the contiguous values
         if (overallLength < StackAllocateLimit)
         {
             Span<byte> contiguousValues = stackalloc byte[overallLength];
 
-            return InnerPutMultiple(_handle, key, values, contiguousValues);
+            return InnerPutMultiple(_handle, key, values, elementSize, contiguousValues);
         }
 
         var rentedArray = ArrayPool<byte>.Shared.Rent(overallLength);
         try
         {
             var contiguousValues = rentedArray.AsSpan(0, overallLength);
-            return InnerPutMultiple(_handle, key, values, contiguousValues);
+            return InnerPutMultiple(_handle, key, values, elementSize, contiguousValues);
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(rentedArray);
         }
 
-        static MDBResultCode InnerPutMultiple(nint handle, byte[] key, byte[][] values, Span<byte> contiguousValuesBuffer)
+        static MDBResultCode InnerPutMultiple(nint handle, byte[] key, byte[][] values, int elementSize, Span<byte> contiguousValuesBuffer)
         {
             FlattenInfo(values, contiguousValuesBuffer);
-            var contiguousValuesPtr = (byte*)Unsafe.AsPointer(ref contiguousValuesBuffer.GetPinnableReference());
-
-            var mdbValue = new MDBValue(GetSize(values), contiguousValuesPtr);
-            var mdbCount = new MDBValue(values.Length, null);
-
-            Span<MDBValue> dataBuffer = stackalloc MDBValue[2] { mdbValue, mdbCount };
 
             fixed (byte* keyPtr = key)
+            fixed (byte* contiguousValuesPtr = contiguousValuesBuffer)
             {
                 var mdbKey = new MDBValue(key.Length, keyPtr);
+                var mdbValue = new MDBValue(elementSize, contiguousValuesPtr);
+                var mdbCount = new MDBValue(values.Length, null);
+
+                Span<MDBValue> dataBuffer = stackalloc MDBValue[2] { mdbValue, mdbCount };
 
                 return mdb_cursor_put(handle, ref mdbKey, ref dataBuffer, CursorPutOptions.MultipleData);
             }
@@ -432,19 +446,11 @@ public class LightningCursor : IDisposable
         {
             var cursor = targetBuffer;
 
-            foreach(var buffer in values)
+            foreach (var buffer in values)
             {
                 buffer.CopyTo(cursor);
                 cursor = cursor.Slice(buffer.Length);
             }
-        }
-
-        static int GetSize(byte[][] values)
-        {
-            if (values.Length == 0 || values[0] == null || values[0].Length == 0)
-                return 0;
-
-            return values[0].Length;
         }
     }
 

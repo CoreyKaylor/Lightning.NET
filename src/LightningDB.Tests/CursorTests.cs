@@ -797,4 +797,70 @@ public class CursorTests : TestBase
             data.Length.ShouldBe(values.Sum(v => v.Length));
         }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
     }
+
+    public void should_put_multiple_exceeding_stackalloc_threshold()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            var key = "LargeMultiKey"u8.ToArray();
+            // 100 * 4 bytes = 400 bytes > 256-byte stackalloc threshold (exercises ArrayPool path)
+            var values = Enumerable.Range(1, 100)
+                .Select(BitConverter.GetBytes)
+                .ToArray();
+
+            var result = c.Put(key, values);
+            result.ShouldBe(MDBResultCode.Success);
+
+            c.Set(key).ShouldBe(MDBResultCode.Success);
+            c.Count(out var count).ShouldBe(MDBResultCode.Success);
+            count.ShouldBe(100);
+
+            var stored = c.AllValuesFor(key).Select(v => v.Read<int>()).ToArray();
+            stored.ShouldBe(Enumerable.Range(1, 100).ToArray());
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
+    }
+
+    public void put_multiple_should_throw_on_mismatched_value_lengths()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            var key = "TestKey"u8.ToArray();
+            byte[][] shorterSecond = [new byte[8], new byte[4]];
+            byte[][] longerSecond = [new byte[4], new byte[8]];
+
+            Should.Throw<ArgumentException>(() => c.Put(key, shorterSecond));
+            Should.Throw<ArgumentException>(() => c.Put(key, longerSecond));
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
+    }
+
+    public void put_multiple_should_throw_on_null_arguments()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            var key = "TestKey"u8.ToArray();
+            byte[][] valuesWithNull = [BitConverter.GetBytes(1), null!];
+
+            Should.Throw<ArgumentNullException>(() => c.Put(null!, [BitConverter.GetBytes(1)]));
+            Should.Throw<ArgumentNullException>(() => c.Put(key, (byte[][])null!));
+            Should.Throw<ArgumentNullException>(() => c.Put(key, valuesWithNull));
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
+    }
+
+    public void put_multiple_with_empty_values_returns_bad_command()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            var key = "TestKey"u8.ToArray();
+            var result = c.Put(key, Array.Empty<byte[]>());
+            result.ShouldBe(MDBResultCode.BadCommand);
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
+    }
 }
