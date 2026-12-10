@@ -761,4 +761,26 @@ public class TransactionTests : TestBase
         tx.Reset();
         tx.Renew().ShouldBe(MDBResultCode.Success);
     }
+
+    public void mdbvalue_read_bounds_checks_buffer_and_exposes_length()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunTransactionScenario((tx, db) =>
+        {
+            var (notFoundCode, _, missing) = tx.Get(db, "missing"u8);
+            notFoundCode.ShouldBe(MDBResultCode.NotFound);
+            missing.IsEmpty.ShouldBeTrue();
+            missing.Length.ShouldBe(0);
+            Should.Throw<ArgumentOutOfRangeException>(() => missing.Read<int>());
+
+            tx.Put(db, "short"u8, [1, 2]).ThrowOnError();
+            var (shortCode, _, shortVal) = tx.Get(db, "short"u8);
+            shortCode.ShouldBe(MDBResultCode.Success);
+            shortVal.IsEmpty.ShouldBeFalse();
+            shortVal.Length.ShouldBe(2);
+            Should.Throw<ArgumentOutOfRangeException>(() => shortVal.Read<int>());
+            shortVal.Read<short>().ShouldBe(BitConverter.ToInt16([1, 2]));
+        });
+    }
 }

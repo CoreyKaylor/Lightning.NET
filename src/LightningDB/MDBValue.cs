@@ -42,6 +42,16 @@ public readonly unsafe struct MDBValue
     internal readonly byte* data;
 
     /// <summary>
+    /// Gets the length of the buffer in bytes
+    /// </summary>
+    public int Length => (int)size;
+
+    /// <summary>
+    /// Gets a value indicating whether the buffer is empty
+    /// </summary>
+    public bool IsEmpty => size == 0;
+
+    /// <summary>
     /// Gets a read-only span representation of the buffer
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -63,9 +73,10 @@ public readonly unsafe struct MDBValue
     /// </summary>
     /// <typeparam name="T">The unmanaged type to read</typeparam>
     /// <returns>The value read from the buffer</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The buffer is shorter than the size of <typeparamref name="T"/>.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Read<T>() where T : unmanaged =>
-        Unsafe.ReadUnaligned<T>(data);
+        MemoryMarshal.Read<T>(AsSpan());
 
     /// <summary>
     /// Casts the buffer to a read-only span of type T
