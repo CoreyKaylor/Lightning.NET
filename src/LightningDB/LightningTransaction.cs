@@ -187,6 +187,26 @@ public sealed class LightningTransaction : IDisposable
     }
 
     /// <summary>
+    /// Get value from a database directly as a <see cref="ReadOnlySpan{T}"/> without returning a key copy.
+    /// </summary>
+    /// <param name="db">The database to query.</param>
+    /// <param name="key">A span containing the key to look up.</param>
+    /// <param name="value">The value stored in the database if found; otherwise empty.</param>
+    /// <returns>The <see cref="MDBResultCode"/> of the lookup.</returns>
+    public unsafe MDBResultCode Get(LightningDatabase db, scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+
+        fixed (byte* keyBuffer = key)
+        {
+            var mdbKey = new MDBValue(key.Length, keyBuffer);
+            var resultCode = mdb_get(_handle, db._handle, ref mdbKey, out var mdbValue);
+            value = resultCode == MDBResultCode.Success ? mdbValue.AsSpan() : default;
+            return resultCode;
+        }
+    }
+
+    /// <summary>
     /// Put data into a database.
     /// </summary>
     /// <param name="db">The database to query.</param>

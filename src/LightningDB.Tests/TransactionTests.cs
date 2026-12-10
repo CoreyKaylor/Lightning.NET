@@ -783,4 +783,50 @@ public class TransactionTests : TestBase
             shortVal.Read<short>().ShouldBe(BitConverter.ToInt16([1, 2]));
         });
     }
+
+    public void get_and_try_get_out_readonly_span_work_with_scoped_keys()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunTransactionScenario((tx, db) =>
+        {
+            tx.Put(db, "hello"u8, "world"u8).ThrowOnError();
+
+            ReadOnlySpan<byte> value;
+            {
+                Span<byte> stackKey = stackalloc byte[5];
+                "hello"u8.CopyTo(stackKey);
+                tx.Get(db, stackKey, out value).ShouldBe(MDBResultCode.Success);
+            }
+            value.SequenceEqual("world"u8).ShouldBeTrue();
+
+            tx.TryGetSpan(db, "hello"u8, out var tryVal).ShouldBeTrue();
+            tryVal.SequenceEqual("world"u8).ShouldBeTrue();
+
+            tx.TryGetSpan(db, "missing"u8, out var missingVal).ShouldBeFalse();
+            missingVal.IsEmpty.ShouldBeTrue();
+        });
+    }
+
+    public void try_get_and_contains_key_throw_on_non_notfound_errors()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunTransactionScenario((tx, db) =>
+        {
+            // Empty key returns MDB_BAD_VALSIZE (not NotFound) and must surface as LightningException
+            Should.Throw<LightningException>(() => tx.TryGetSpan(db, ReadOnlySpan<byte>.Empty, out _))
+                .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
+            Should.Throw<LightningException>(() => tx.TryGet(db, ReadOnlySpan<byte>.Empty, out var _))
+                .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
+            Should.Throw<LightningException>(() => tx.TryGet(db, ReadOnlySpan<byte>.Empty, new byte[8]))
+                .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
+            Should.Throw<LightningException>(() => tx.TryGet(db, ReadOnlySpan<byte>.Empty, new byte[8].AsSpan(), out _))
+                .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
+            Should.Throw<LightningException>(() => tx.TryGet(db, ReadOnlySpan<byte>.Empty, new System.Buffers.ArrayBufferWriter<byte>()))
+                .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
+            Should.Throw<LightningException>(() => tx.ContainsKey(db, ReadOnlySpan<byte>.Empty))
+                .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
+        });
+    }
 }

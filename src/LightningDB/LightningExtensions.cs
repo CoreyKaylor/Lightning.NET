@@ -123,6 +123,25 @@ public static class LightningExtensions
     }
 
     /// <summary>
+    /// Tries to get a value by its key directly as a zero-copy <see cref="ReadOnlySpan{T}"/>.
+    /// The span is valid until the next write operation or the end of the transaction.
+    /// </summary>
+    /// <param name="tx">The transaction.</param>
+    /// <param name="db">The database to query.</param>
+    /// <param name="key">A span containing the key to look up.</param>
+    /// <param name="value">A span over the value found in the database, or empty if not found.</param>
+    /// <returns>True if key exists, false if not.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryGetSpan(this LightningTransaction tx, LightningDatabase db, scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
+    {
+        var resultCode = tx.Get(db, key, out value);
+        if (resultCode == MDBResultCode.Success)
+            return true;
+        resultCode.ThrowOnReadError();
+        return false;
+    }
+
+    /// <summary>
     /// Tries to get a value by its key.
     /// </summary>
     /// <param name="tx">The transaction.</param>
@@ -133,12 +152,13 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, out byte[]? value)
     {
-        var (resultCode, _, mdbValue) = tx.Get(db, key);
+        var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode == MDBResultCode.Success)
         {
-            value = mdbValue.CopyToNewArray();
+            value = valueSpan.ToArray();
             return true;
         }
+        resultCode.ThrowOnReadError();
         value = null;
         return false;
     }
@@ -156,11 +176,13 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, byte[] destinationValueBuffer)
     {
-        var (resultCode, _, mdbValue) = tx.Get(db, key);
-        if (resultCode != MDBResultCode.Success) 
+        var resultCode = tx.Get(db, key, out var valueSpan);
+        if (resultCode != MDBResultCode.Success)
+        {
+            resultCode.ThrowOnReadError();
             return false;
+        }
             
-        var valueSpan = mdbValue.AsSpan();
         if (valueSpan.TryCopyTo(destinationValueBuffer))
         {
             return true;
@@ -184,14 +206,14 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, Span<byte> destination, out int valueLength)
     {
-        var (resultCode, _, mdbValue) = tx.Get(db, key);
+        var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode != MDBResultCode.Success)
         {
+            resultCode.ThrowOnReadError();
             valueLength = 0;
             return false;
         }
 
-        var valueSpan = mdbValue.AsSpan();
         valueLength = valueSpan.Length;
         return valueSpan.TryCopyTo(destination);
     }
@@ -207,11 +229,13 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, IBufferWriter<byte> destination)
     {
-        var (resultCode, _, mdbValue) = tx.Get(db, key);
+        var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode != MDBResultCode.Success)
+        {
+            resultCode.ThrowOnReadError();
             return false;
+        }
 
-        var valueSpan = mdbValue.AsSpan();
         valueSpan.CopyTo(destination.GetSpan(valueSpan.Length));
         destination.Advance(valueSpan.Length);
         return true;
@@ -227,8 +251,11 @@ public static class LightningExtensions
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool ContainsKey(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key)
     {
-        var (resultCode, _, _) = tx.Get(db, key);
-        return resultCode == MDBResultCode.Success;
+        var resultCode = tx.Get(db, key, out _);
+        if (resultCode == MDBResultCode.Success)
+            return true;
+        resultCode.ThrowOnReadError();
+        return false;
     }
         
     /// <summary>
