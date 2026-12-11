@@ -157,6 +157,16 @@ public sealed class LightningTransaction : IDisposable
     }
 
     /// <summary>
+    /// Create a zero-allocation, stack-scoped cursor.
+    /// Prefer this over <see cref="CreateCursor"/> for short-lived cursors used within a single stack frame.
+    /// </summary>
+    /// <param name="db">A database.</param>
+    public LightningValueCursor CreateValueCursor(LightningDatabase db)
+    {
+        return new LightningValueCursor(db, this);
+    }
+
+    /// <summary>
     /// Get value from a database.
     /// </summary>
     /// <param name="db">The database to query.</param>

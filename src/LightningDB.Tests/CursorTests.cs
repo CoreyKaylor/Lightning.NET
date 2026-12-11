@@ -1224,4 +1224,161 @@ public class CursorTests : TestBase
             q1Cursor.IsDatabase.ShouldBeFalse();
         }
     }
+
+    public void value_cursor_supports_navigation_prefix_scan_and_mutations()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            using (var c = tx.CreateValueCursor(db))
+            {
+                c.Put("a:1"u8, "v1"u8).ShouldBe(MDBResultCode.Success);
+                c.Put("a:2"u8, "v2"u8).ShouldBe(MDBResultCode.Success);
+                c.Put("b:1"u8, "v3"u8).ShouldBe(MDBResultCode.Success);
+
+                // Reserve directly through value cursor
+                c.Reserve("b:2"u8, 2, out var buf).ShouldBe(MDBResultCode.Success);
+                "v4"u8.CopyTo(buf);
+
+                // Forward iteration via TryMoveNext
+                var all = new System.Collections.Generic.List<(string k, string v)>();
+                c.First().ShouldBe(MDBResultCode.Success);
+                do
+                {
+                    all.Add((UTF8.GetString(c.CurrentKey), UTF8.GetString(c.CurrentValue)));
+                } while (c.TryMoveNext());
+                all.ShouldBe([("a:1", "v1"), ("a:2", "v2"), ("b:1", "v3"), ("b:2", "v4")]);
+
+                // Prefix scan using TrySetRange (single P/Invoke for first match!)
+                var bItems = new System.Collections.Generic.List<string>();
+                if (c.TrySetRange("b:"u8))
+                {
+                    do
+                    {
+                        if (!c.CurrentKey.StartsWith("b:"u8))
+                            break;
+                        bItems.Add(UTF8.GetString(c.CurrentValue));
+                    } while (c.TryMoveNext());
+                }
+                bItems.ShouldBe(["v3", "v4"]);
+
+                // Reverse scan via TryMoveLast + TryMovePrevious
+                var reversed = new System.Collections.Generic.List<string>();
+                if (c.TryMoveLast())
+                {
+                    do
+                    {
+                        reversed.Add(UTF8.GetString(c.CurrentKey));
+                    } while (c.TryMovePrevious());
+                }
+                reversed.ShouldBe(["b:2", "b:1", "a:2", "a:1"]);
+
+                // Delete via value cursor
+                c.TrySetKey("a:2"u8).ShouldBeTrue();
+                c.Delete().ShouldBe(MDBResultCode.Success);
+                c.TrySetKey("a:2"u8).ShouldBeFalse();
+                c.CurrentKey.IsEmpty.ShouldBeTrue();
+                c.CurrentValue.IsEmpty.ShouldBeTrue();
+            }
+
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        // Verify post-commit read + Renew + Reset disposal
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = rtx.OpenDatabase())
+        using (var c = rtx.CreateValueCursor(db))
+        {
+            var count = 0;
+            while (c.TryMoveNext())
+                count++;
+            count.ShouldBe(3);
+
+            rtx.Reset();
+            rtx.Renew().ShouldBe(MDBResultCode.Success);
+            c.Renew().ShouldBe(MDBResultCode.Success);
+            c.TryMoveFirst().ShouldBeTrue();
+            c.CurrentKey.SequenceEqual("a:1"u8).ShouldBeTrue();
+
+            rtx.Reset();
+            // Dispose runs here while rtx is Reset (must close cleanly)
+        }
+    }
+
+    public void value_cursor_supports_duplicates_multi_value_and_is_database()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MaxDatabases = 4, PageSize = 4096 });
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        {
+            using var dupDb = tx.OpenDatabase("dups", new DatabaseConfiguration
+            {
+                Flags = DatabaseOpenFlags.Create | DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.IntegerDuplicates
+            });
+
+            using (var c = tx.CreateValueCursor(dupDb))
+            {
+                var batch = Enumerable.Range(1, 1500).ToArray();
+                c.PutMultiple("nums"u8, batch.AsSpan(), out var stored, CursorPutOptions.AppendDuplicateData)
+                    .ShouldBe(MDBResultCode.Success);
+                stored.ShouldBe(1500);
+
+                c.TrySetKey("nums"u8).ShouldBeTrue();
+                c.Count(out var dupCount).ShouldBe(MDBResultCode.Success);
+                dupCount.ShouldBe(1500);
+
+                var read = new System.Collections.Generic.List<int>(1500);
+                var rc = c.GetMultiple<int>(out var page);
+                var pages = 0;
+                while (rc == MDBResultCode.Success)
+                {
+                    pages++;
+                    foreach (var n in page)
+                        read.Add(n);
+                    rc = c.NextMultiple<int>(out page);
+                }
+                rc.ShouldBe(MDBResultCode.NotFound);
+                pages.ShouldBeGreaterThan(1);
+                read.ToArray().ShouldBe(batch);
+
+                c.TryGetBothRange("nums"u8, BitConverter.GetBytes(500)).ShouldBeTrue();
+                c.Value.Read<int>().ShouldBe(500);
+            }
+
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        // Verify IsDatabase on main DB via value cursor
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var mainDb = rtx.OpenDatabase())
+        using (var c = rtx.CreateValueCursor(mainDb))
+        {
+            c.TryMoveFirst().ShouldBeTrue();
+            c.IsDatabase.ShouldBeTrue();
+            UTF8.GetString(c.CurrentKey.TrimEnd((byte)0)).ShouldBe("dups");
+        }
+    }
+
+    public void value_cursor_write_post_commit_dispose_and_default_dispose_are_safe()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        using (var c = tx.CreateValueCursor(db))
+        {
+            c.Put("k"u8, "v"u8).ShouldBe(MDBResultCode.Success);
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+            // c.Dispose() runs after tx.Commit() - must not double-free
+        }
+
+        // Default struct Dispose is a safe no-op
+        var defaultCursor = default(LightningValueCursor);
+        defaultCursor.Dispose();
+    }
 }
