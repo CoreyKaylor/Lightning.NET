@@ -41,6 +41,19 @@ public class CursorIterationBenchmarks : BenchmarksBase
         return total;
     }
 
+    [Benchmark]
+    public long EnumerateValueCursor()
+    {
+        using var transaction = Env.BeginTransaction(beginFlags: TransactionBeginFlags.ReadOnly);
+        using var cursor = transaction.CreateValueCursor(DB);
+
+        var total = 0L;
+        while (cursor.TryMoveNext())
+            total += cursor.CurrentValue.Length;
+
+        return total;
+    }
+
     //the pre-struct-enumerator cost: enumerating through the interface boxes the enumerator
     [Benchmark]
     public long EnumerateBoxed()
@@ -51,6 +64,21 @@ public class CursorIterationBenchmarks : BenchmarksBase
         var total = 0L;
         foreach (var (_, value) in (IEnumerable<(MDBValue key, MDBValue value)>)cursor.AsEnumerable())
             total += value.AsSpan().Length;
+
+        return total;
+    }
+
+    [Benchmark]
+    public long TryGetSpanZeroCopy()
+    {
+        using var transaction = Env.BeginTransaction(beginFlags: TransactionBeginFlags.ReadOnly);
+
+        var total = 0L;
+        for (var i = 0; i < KeyBuffers.Count; i++)
+        {
+            if (transaction.TryGetSpan(DB, KeyBuffers[i], out var value))
+                total += value.Length;
+        }
 
         return total;
     }
