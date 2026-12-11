@@ -600,4 +600,41 @@ public class EnvironmentTests : TestBase
             v2.SequenceEqual("v2"u8).ShouldBeTrue();
         }
     }
+
+    public void map_size_reflects_actual_lmdb_size_and_does_not_mutate_configuration()
+    {
+        // Unconfigured environment reports LMDB's actual default map size once opened
+        using (var defaultEnv = CreateEnvironment())
+        {
+            defaultEnv.MapSize.ShouldBe(0);
+            defaultEnv.Open();
+            defaultEnv.MapSize.ShouldBe(defaultEnv.Info.MapSize);
+            defaultEnv.MapSize.ShouldBeGreaterThan(0);
+        }
+
+        // Updating MapSize does not mutate the caller's EnvironmentConfiguration, and AutoReduceMapSizeIn32BitProcess
+        // preserves smaller MapSize values rather than expanding them to int.MaxValue.
+        const long initialSize = 1024 * 1024 * 16;
+        const long resized = 1024 * 1024 * 32;
+        var config = new EnvironmentConfiguration
+        {
+            MapSize = initialSize,
+            AutoReduceMapSizeIn32BitProcess = true
+        };
+        using var env = CreateEnvironment(config: config);
+        env.MapSize.ShouldBe(initialSize);
+        env.Open();
+        env.MapSize.ShouldBe(initialSize);
+
+        env.MapSize = resized;
+        env.MapSize.ShouldBe(resized);
+        env.Info.MapSize.ShouldBe(resized);
+        config.MapSize.ShouldBe(initialSize);
+
+        // Setting MapSize = 0 on an opened environment adopts the persisted map size without short-circuiting
+        env.MapSize = 0;
+        env.MapSize.ShouldBeGreaterThan(0);
+
+        Should.Throw<ArgumentOutOfRangeException>(() => env.MapSize = -1);
+    }
 }

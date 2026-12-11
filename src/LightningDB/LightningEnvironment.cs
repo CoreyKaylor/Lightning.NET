@@ -59,6 +59,7 @@ public sealed class LightningEnvironment : IDisposable
         mdb_env_create(out _handle).ThrowOnError();
         try
         {
+            _config.AutoReduceMapSizeIn32BitProcess = configuration.AutoReduceMapSizeIn32BitProcess;
             configuration.Configure(this);
         }
         catch
@@ -71,7 +72,6 @@ public sealed class LightningEnvironment : IDisposable
             GC.SuppressFinalize(this);
             throw;
         }
-        _config = configuration;
 
         Path = path;
     }
@@ -101,18 +101,23 @@ public sealed class LightningEnvironment : IDisposable
     /// </remarks>
     public long MapSize
     {
-        get => _config.MapSize;
+        get => IsOpened ? Info.MapSize : _config.MapSize;
         set
         {
-            if (value == _config.MapSize)
+            if (value < 0)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "MapSize cannot be negative");
+
+            // Passing 0 on an opened environment adopts the persisted map size (e.g. after MDB_MAP_RESIZED),
+            // so only short-circuit identical non-zero values.
+            if (value != 0 && value == MapSize)
                 return;
 
-            if (_config.AutoReduceMapSizeIn32BitProcess && IntPtr.Size == 4)
-                _config.MapSize = int.MaxValue;
-            else
-                _config.MapSize = value;
+            var effectiveSize = _config.AutoReduceMapSizeIn32BitProcess && IntPtr.Size == 4
+                ? Math.Min(value, int.MaxValue)
+                : value;
 
-            mdb_env_set_mapsize(_handle, _config.MapSize).ThrowOnError();
+            mdb_env_set_mapsize(_handle, effectiveSize).ThrowOnError();
+            _config.MapSize = effectiveSize;
         }
     }
 
