@@ -5,7 +5,9 @@ namespace LightningDB.Tests;
 
 public class TestBase
 {
-   private static string _tempPath = Path.Combine(Path.GetTempPath(), $"lightningtests-{Environment.Version.ToString()}");
+   private static readonly string _tempPath = Path.Combine(
+      Path.GetTempPath(),
+      $"lightningtests-{Environment.Version}-{Environment.ProcessId}-{Guid.NewGuid():N}");
    
    protected string TempPath(string seed = "")
    {
