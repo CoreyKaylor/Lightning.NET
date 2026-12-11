@@ -564,4 +564,40 @@ public class EnvironmentTests : TestBase
         Should.Throw<LightningException>(() => _ = env.EnvironmentStats);
         Should.Throw<LightningException>(() => _ = env.Info);
     }
+
+    public void can_commit_and_reopen_with_write_map()
+    {
+        // Regression test for LMDB 1.0.2 (ITS#10575): synced commits under MDB_WRITEMAP
+        // failed on Windows in 1.0.1 because me_mfd was not opened for WRITEMAP.
+        var path = TempPath();
+        using (var env = CreateEnvironment(path))
+        {
+            env.Open(EnvironmentOpenFlags.WriteMap);
+
+            using (var tx = env.BeginTransaction())
+            using (var db = tx.OpenDatabase())
+            {
+                tx.Put(db, "k1"u8, "v1"u8).ShouldBe(MDBResultCode.Success);
+                tx.Commit().ShouldBe(MDBResultCode.Success);
+            }
+
+            using (var tx = env.BeginTransaction())
+            using (var db = tx.OpenDatabase())
+            {
+                tx.Put(db, "k2"u8, "v2"u8).ShouldBe(MDBResultCode.Success);
+                tx.Commit().ShouldBe(MDBResultCode.Success);
+            }
+        }
+
+        using (var env = CreateEnvironment(path))
+        {
+            env.Open(EnvironmentOpenFlags.ReadOnly);
+            using var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+            using var db = tx.OpenDatabase();
+            tx.TryGetSpan(db, "k1"u8, out var v1).ShouldBeTrue();
+            v1.SequenceEqual("v1"u8).ShouldBeTrue();
+            tx.TryGetSpan(db, "k2"u8, out var v2).ShouldBeTrue();
+            v2.SequenceEqual("v2"u8).ShouldBeTrue();
+        }
+    }
 }

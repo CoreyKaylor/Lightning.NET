@@ -14,7 +14,7 @@ emscripten-version-matching concerns.
 | file | provenance |
 |---|---|
 | `lmdb.c` | amalgamation entry point. The name is load-bearing: the wasm pinvoke module name is the file basename and must match `DllImport("lmdb")`. |
-| `mdb.c`, `midl.c`, `lmdb.h`, `midl.h` | copied from the vendored OpenLDAP LMDB tree at `lmdb/lmdb/libraries/liblmdb/`, pinned to the `LMDB_1.0.1` tag — the same tree all shipped native binaries are built from. |
+| `mdb.c`, `midl.c`, `lmdb.h`, `midl.h` | copied from the vendored OpenLDAP LMDB tree at `lmdb/lmdb/libraries/liblmdb/`, pinned to the `LMDB_1.0.4` tag — the same tree all shipped native binaries are built from. |
 | `monocypher.c`, `monocypher.h` | [Monocypher](https://monocypher.org) 4.0.2, verbatim. License: CC0 / BSD-2 (see `MONOCYPHER-LICENCE.md`). |
 | `lmdb_wasm_crypto.c` | LightningDB shim: ChaCha20-Poly1305 (RFC 8439) page cipher + BLAKE2b-256 checksum, installed natively via `lmdb_setup_encryption` / `lmdb_setup_checksum` (no managed callbacks — mono-wasm cannot marshal delegates as native callbacks). |
 

@@ -937,10 +937,11 @@ public class LightningCursor : IDisposable
         // in LMDB 1.0 (MDB_RPAGE_CACHE=1) mdb_cursor_close invokes MDB_CURSOR_UNREF which
         // dereferences mc->mc_txn->mt_env, so we must not call it on a freed transaction.
         // For write transactions: LMDB tracks cursors and frees them in mdb_cursors_close
-        // during Prepare, Commit, and Abort, so we must only close explicitly in Ready.
+        // during Prepare, Commit (including failed Commit(Keep)), and Abort, so we must
+        // only close explicitly in Ready before any prepare/commit attempt.
         return Transaction.IsReadOnly
             ? Transaction.State is LightningTransactionState.Ready or LightningTransactionState.Reset
-            : Transaction.State == LightningTransactionState.Ready;
+            : Transaction.State == LightningTransactionState.Ready && !Transaction.CursorsClosed;
     }
 
     /// <summary>

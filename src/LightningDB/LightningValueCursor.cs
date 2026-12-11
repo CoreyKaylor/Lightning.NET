@@ -590,10 +590,10 @@ public ref struct LightningValueCursor
         if (!_database!.Environment.IsOpened)
             throw new InvalidOperationException("A cursor must be disposed before closing the environment");
 
-        // Write-transaction cursors are freed by LMDB in mdb_cursors_close during Prepare, Commit, and Abort.
+        // Write-transaction cursors are freed by LMDB in mdb_cursors_close during Prepare, Commit (including failed Commit(Keep)), and Abort.
         var shouldClose = _transaction!.IsReadOnly
             ? _transaction.State is LightningTransactionState.Ready or LightningTransactionState.Reset
-            : _transaction.State == LightningTransactionState.Ready;
+            : _transaction.State == LightningTransactionState.Ready && !_transaction.CursorsClosed;
 
         if (shouldClose)
         {

@@ -241,6 +241,16 @@ public static partial class Lmdb
     public static partial MDBResultCode mdb_txn_commit(nint txn);
 
     /// <summary>
+    /// Commits all the operations of a transaction into the database with options.
+    /// </summary>
+    /// <param name="txn">A transaction handle</param>
+    /// <param name="flags">Commit options (<see cref="TransactionCommitFlags"/>)</param>
+    /// <returns>A result code indicating success or failure</returns>
+    [LibraryImport(MDB_DLL_NAME)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial MDBResultCode mdb_txn_commit2(nint txn, TransactionCommitFlags flags);
+
+    /// <summary>
     /// Abandons all the operations of the transaction instead of saving them.
     /// </summary>
     /// <param name="txn">A transaction handle</param>
@@ -1014,6 +1024,15 @@ public static partial class Lmdb
         /// <returns>A result code indicating success or failure</returns>
         [DllImport(MDB_DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
         public static extern MDBResultCode mdb_txn_commit(nint txn);
+
+        /// <summary>
+        /// Commits all the operations of a transaction into the database with options.
+        /// </summary>
+        /// <param name="txn">A transaction handle</param>
+        /// <param name="flags">Commit options (<see cref="TransactionCommitFlags"/>)</param>
+        /// <returns>A result code indicating success or failure</returns>
+        [DllImport(MDB_DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
+        public static extern MDBResultCode mdb_txn_commit2(nint txn, TransactionCommitFlags flags);
 
         /// <summary>
         /// Abandons all the operations of the transaction instead of saving them.

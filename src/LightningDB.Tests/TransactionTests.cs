@@ -670,6 +670,129 @@ public class TransactionTests : TestBase
         tx.Abort();
     }
 
+    public void prepare_on_child_transaction_throws()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        using var parent = env.BeginTransaction();
+        using var child = parent.BeginTransaction();
+        Should.Throw<InvalidOperationException>(() => child.Prepare());
+        Should.Throw<InvalidOperationException>(() => child.Commit(TransactionCommitFlags.Prepare));
+    }
+
+    public void prepare_failure_marks_transaction_done_and_releases_write_lock()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MapSize = 128 * 1024 });
+        env.Open();
+
+        var payload = new byte[4096];
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            MDBResultCode putResult = MDBResultCode.Success;
+            for (var i = 0; i < 200 && putResult == MDBResultCode.Success; i++)
+            {
+                putResult = tx.Put(db, BitConverter.GetBytes(i), payload);
+            }
+            putResult.ShouldBe(MDBResultCode.MapFull);
+
+            tx.Prepare().ShouldBe(MDBResultCode.BadTxn);
+            tx.State.ShouldBe(LightningTransactionState.Done);
+        }
+
+        // Write lock must have been released without double-freeing on Dispose
+        using (var nextTx = env.BeginTransaction())
+        using (var db = nextTx.OpenDatabase())
+        {
+            nextTx.Put(db, "after"u8, "ok"u8).ShouldBe(MDBResultCode.Success);
+            nextTx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+    }
+
+    public void commit_with_keep_preserves_transaction_on_failure_until_aborted()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MapSize = 128 * 1024 });
+        env.Open();
+
+        var payload = new byte[4096];
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            var cursor = tx.CreateCursor(db);
+            var valueCursor = tx.CreateValueCursor(db);
+
+            MDBResultCode putResult = MDBResultCode.Success;
+            for (var i = 0; i < 200 && putResult == MDBResultCode.Success; i++)
+            {
+                putResult = tx.Put(db, BitConverter.GetBytes(i), payload);
+            }
+            putResult.ShouldBe(MDBResultCode.MapFull);
+
+            tx.Commit(TransactionCommitFlags.Keep).ShouldBe(MDBResultCode.BadTxn);
+            tx.State.ShouldBe(LightningTransactionState.Ready);
+
+            Should.NotThrow(() => cursor.Dispose());
+            valueCursor.Dispose();
+
+            tx.Abort();
+            tx.State.ShouldBe(LightningTransactionState.Done);
+        }
+
+        using (var nextTx = env.BeginTransaction())
+        using (var db = nextTx.OpenDatabase())
+        {
+            nextTx.Put(db, "after"u8, "ok"u8).ShouldBe(MDBResultCode.Success);
+            nextTx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+    }
+
+    public void commit_with_prepare_and_keep_flags()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MapSize = 128 * 1024 });
+        env.Open();
+
+        // Happy path: prepare via Commit(Prepare), then commit via Commit(Keep)
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            tx.Put(db, "k"u8, "v"u8).ShouldBe(MDBResultCode.Success);
+            tx.Commit(TransactionCommitFlags.Prepare).ShouldBe(MDBResultCode.Success);
+            tx.State.ShouldBe(LightningTransactionState.Prepared);
+            tx.Commit(TransactionCommitFlags.Keep).ShouldBe(MDBResultCode.Success);
+            tx.State.ShouldBe(LightningTransactionState.Done);
+        }
+
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = rtx.OpenDatabase())
+        {
+            rtx.TryGetSpan(db, "k"u8, out var val).ShouldBeTrue();
+            val.SequenceEqual("v"u8).ShouldBeTrue();
+        }
+
+        // Failure path: Prepare | Keep keeps the transaction alive for Dispose to abort
+        var payload = new byte[4096];
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            MDBResultCode putResult = MDBResultCode.Success;
+            for (var i = 0; i < 200 && putResult == MDBResultCode.Success; i++)
+            {
+                putResult = tx.Put(db, BitConverter.GetBytes(i), payload);
+            }
+            putResult.ShouldBe(MDBResultCode.MapFull);
+
+            tx.Commit(TransactionCommitFlags.Prepare | TransactionCommitFlags.Keep).ShouldBe(MDBResultCode.BadTxn);
+            tx.State.ShouldBe(LightningTransactionState.Ready);
+        }
+
+        using (var nextTx = env.BeginTransaction())
+        using (var db = nextTx.OpenDatabase())
+        {
+            nextTx.Put(db, "after"u8, "ok"u8).ShouldBe(MDBResultCode.Success);
+            nextTx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+    }
+
     public void can_rollback_last_committed_transaction()
     {
         var path = TempPath();

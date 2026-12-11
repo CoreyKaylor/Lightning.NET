@@ -224,4 +224,55 @@ public class DatabaseTests : TestBase
             txn.Commit();
         }
     }
+
+    public void dupsort_delete_subdb_decrements_page_counts()
+    {
+        // Regression test for LMDB 1.0.3 (ITS#10643): deleting a key whose duplicates
+        // spilled to a sub-DB (F_SUBDATA) leaked its branch/leaf page counts in stats.
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MaxDatabases = 2 });
+        env.Open();
+
+        var pageSize = env.EnvironmentStats.PageSize;
+        var dupCount = (pageSize * 2) / 32 + 64;
+        var key = "dup-subdb-key"u8.ToArray();
+        var value = new byte[32];
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase("dups", new DatabaseConfiguration
+        {
+            Flags = DatabaseOpenFlags.Create | DatabaseOpenFlags.DuplicatesSort
+        }))
+        {
+            for (var i = 0; i < dupCount; i++)
+            {
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(value, i);
+                tx.Put(db, key, value).ShouldBe(MDBResultCode.Success);
+            }
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = tx.OpenDatabase("dups"))
+        {
+            var stats = tx.GetStats(db);
+            stats.Entries.ShouldBe(dupCount);
+            stats.LeafPages.ShouldBeGreaterThan(1);
+        }
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase("dups"))
+        {
+            tx.Delete(db, key).ShouldBe(MDBResultCode.Success);
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = tx.OpenDatabase("dups"))
+        {
+            var stats = tx.GetStats(db);
+            stats.Entries.ShouldBe(0);
+            stats.LeafPages.ShouldBe(0);
+            stats.BranchPages.ShouldBe(0);
+        }
+    }
 }

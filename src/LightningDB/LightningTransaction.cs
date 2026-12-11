@@ -384,7 +384,7 @@ public sealed class LightningTransaction : IDisposable
     /// After calling Reset, you must call <see cref="Renew"/> before using the transaction again.
     ///
     /// This method can only be called on read-only transactions. For read-write transactions,
-    /// you must use <see cref="Commit"/> or <see cref="Abort"/>.
+    /// you must use <see cref="Commit()"/> or <see cref="Abort"/>.
     ///
     /// This method also releases the reader slot in the lock table, allowing it to be
     /// reused immediately instead of waiting for the environment to close or the thread to terminate.
@@ -429,12 +429,14 @@ public sealed class LightningTransaction : IDisposable
         return result;
     }
 
+    internal bool CursorsClosed { get; private set; }
+
     /// <summary>
     /// Prepares all the operations of a transaction as the first phase of a two-phase commit.
     /// </summary>
     /// <remarks>
     /// After a successful prepare, the only legal operations on the transaction are
-    /// <see cref="Commit"/> and <see cref="Abort"/>; the effect of any data operation on a
+    /// <see cref="Commit()"/> and <see cref="Abort"/>; the effect of any data operation on a
     /// prepared transaction is undefined. A prepared transaction that was committed can
     /// later be undone with <see cref="LightningEnvironment.RollbackLastTransaction"/>, for
     /// example when a remote participant of the two-phase commit failed to commit.
@@ -443,12 +445,16 @@ public sealed class LightningTransaction : IDisposable
     {
         if (IsReadOnly)
             throw new InvalidOperationException("Can't prepare a read-only transaction");
+        if (ParentTransaction != null)
+            throw new InvalidOperationException("Can't prepare a child transaction");
         if (State != LightningTransactionState.Ready)
             throw new InvalidOperationException("Transaction that is not ready cannot be prepared");
 
+        CursorsClosed = true;
         var result = mdb_txn_prepare(_handle);
-        if (result == MDBResultCode.Success)
-            State = LightningTransactionState.Prepared;
+        State = result == MDBResultCode.Success
+            ? LightningTransactionState.Prepared
+            : LightningTransactionState.Done;
         return result;
     }
 
@@ -467,6 +473,58 @@ public sealed class LightningTransaction : IDisposable
 
         State = LightningTransactionState.Done;
         return mdb_txn_commit(_handle);
+    }
+
+    /// <summary>
+    /// Commit all the operations of a transaction into the database using the specified flags.
+    /// </summary>
+    /// <remarks>
+    /// With <see cref="TransactionCommitFlags.Keep"/>, a failed commit leaves the transaction handle
+    /// open so the caller can inspect the error before calling <see cref="Abort"/> or <see cref="Dispose()"/>.
+    /// Write cursors created on the transaction may already have been closed by LMDB before the failure
+    /// occurred and must not be used after a failed commit.
+    /// With <see cref="TransactionCommitFlags.Prepare"/>, this performs the first phase of a two-phase
+    /// commit (equivalent to <see cref="Prepare"/>, optionally combined with <see cref="TransactionCommitFlags.Keep"/>).
+    /// </remarks>
+    public MDBResultCode Commit(TransactionCommitFlags flags)
+    {
+        var isPrepare = (flags & TransactionCommitFlags.Prepare) != 0;
+        if (isPrepare)
+        {
+            if (IsReadOnly)
+                throw new InvalidOperationException("Can't prepare a read-only transaction");
+            if (ParentTransaction != null)
+                throw new InvalidOperationException("Can't prepare a child transaction");
+            if (State != LightningTransactionState.Ready)
+                throw new InvalidOperationException("Transaction that is not ready cannot be prepared");
+        }
+        else
+        {
+            if (State != LightningTransactionState.Ready && State != LightningTransactionState.Prepared)
+                throw new InvalidOperationException("Transaction that is not ready cannot be committed");
+            if (ParentTransaction != null && ParentTransaction.State != LightningTransactionState.Ready)
+            {
+                State = ParentTransaction.State;
+                return MDBResultCode.BadTxn;
+            }
+        }
+
+        if (!IsReadOnly)
+            CursorsClosed = true;
+
+        var result = mdb_txn_commit2(_handle, flags);
+        if (result == MDBResultCode.Success)
+        {
+            State = isPrepare
+                ? LightningTransactionState.Prepared
+                : LightningTransactionState.Done;
+        }
+        else if ((flags & TransactionCommitFlags.Keep) == 0)
+        {
+            State = LightningTransactionState.Done;
+        }
+
+        return result;
     }
 
     /// <summary>
