@@ -24,6 +24,7 @@ public sealed class AesGcmCipher : LightningCipher, IDisposable
     //AesGcm instance methods aren't documented as thread-safe, and pages decrypt
     //concurrently from reader threads, so each thread gets its own instance
     private readonly ThreadLocal<AesGcm> _aes;
+    private int _disposed;
 
     public AesGcmCipher() : base(TagSize)
     {
@@ -86,6 +87,9 @@ public sealed class AesGcmCipher : LightningCipher, IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         foreach (var aes in _aes.Values)
             aes.Dispose();
         _aes.Dispose();

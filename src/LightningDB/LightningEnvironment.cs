@@ -37,6 +37,8 @@ public sealed class LightningEnvironment : IDisposable
             // on the finalizer thread and abort the process) or a native handle leak.
             mdb_env_close(_handle);
             _handle = 0;
+            _pageCallbacks?.Dispose();
+            _pageCallbacks = null;
             _disposed = true;
             GC.SuppressFinalize(this);
             throw;
@@ -68,6 +70,8 @@ public sealed class LightningEnvironment : IDisposable
             // on the finalizer thread and abort the process) or a native handle leak.
             mdb_env_close(_handle);
             _handle = 0;
+            _pageCallbacks?.Dispose();
+            _pageCallbacks = null;
             _disposed = true;
             GC.SuppressFinalize(this);
             throw;

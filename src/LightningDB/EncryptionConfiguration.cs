@@ -11,7 +11,9 @@ public sealed class EncryptionConfiguration
     /// <summary>
     /// Creates encryption settings for an environment.
     /// </summary>
-    /// <param name="cipher">The page cipher, e.g. <c>AesGcmCipher</c></param>
+    /// <param name="cipher">The page cipher, e.g. <c>AesGcmCipher</c>. If the cipher implements
+    /// <see cref="IDisposable"/>, it is disposed when the <see cref="LightningEnvironment"/> is disposed;
+    /// create a separate instance per environment.</param>
     /// <param name="key">The encryption key; copied defensively. The same key must be
     /// supplied every time the environment is opened.</param>
     public EncryptionConfiguration(LightningCipher cipher, ReadOnlySpan<byte> key)

@@ -163,4 +163,53 @@ public class EncryptionTests : TestBase
                 Checksum = new NativeBlake2bChecksum()
             }));
     }
+
+    public void aes_gcm_cipher_dispose_is_idempotent()
+    {
+        using var cipher = new AesGcmCipher();
+        using (var env = CreateEnvironment(TempPath(), new EnvironmentConfiguration
+        {
+            Encryption = new EncryptionConfiguration(cipher, Key())
+        }))
+        {
+            env.Open();
+            using var tx = env.BeginTransaction();
+            using var db = tx.OpenDatabase();
+            tx.Put(db, "k"u8, "v"u8).ShouldBe(MDBResultCode.Success);
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        // Environment disposal already disposed the cipher; explicit/using disposal must not throw
+        Should.NotThrow(() => cipher.Dispose());
+        Should.NotThrow(() => cipher.Dispose());
+    }
+
+    public void failed_constructor_disposes_page_callbacks_and_cipher()
+    {
+        var cipher = new TrackingDisposableCipher();
+        Should.Throw<LightningException>(() =>
+            CreateEnvironment(TempPath(), new EnvironmentConfiguration
+            {
+                Encryption = new EncryptionConfiguration(cipher, Key()),
+                Checksum = new InvalidSizeChecksum()
+            }));
+
+        cipher.Disposed.ShouldBeTrue();
+    }
+
+    private sealed class TrackingDisposableCipher : LightningCipher, IDisposable
+    {
+        public bool Disposed { get; private set; }
+        public TrackingDisposableCipher() : base(16) { }
+        public override bool Encrypt(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, Span<byte> authData) => true;
+        public override bool Decrypt(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> key, ReadOnlySpan<byte> iv, ReadOnlySpan<byte> authData) => true;
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class InvalidSizeChecksum : LightningChecksum
+    {
+        // Zero checksum size is rejected by mdb_env_set_checksum with EINVAL
+        public override int Size => 0;
+        public override void Compute(ReadOnlySpan<byte> source, Span<byte> destination, ReadOnlySpan<byte> key) { }
+    }
 }
