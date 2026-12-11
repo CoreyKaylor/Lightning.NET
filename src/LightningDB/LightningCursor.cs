@@ -488,6 +488,40 @@ public class LightningCursor : IDisposable
     }
 
     /// <summary>
+    /// Reserve space for a value of the specified size by cursor without copying input data,
+    /// returning a writable <see cref="Span{T}"/> pointing to the reserved database memory.
+    /// </summary>
+    /// <remarks>
+    /// The caller must populate all reserved bytes before the next write operation or the end of the transaction.
+    /// The returned span is only valid until the next write operation or the end of the transaction.
+    /// Must not be used on databases opened with <see cref="DatabaseOpenFlags.DuplicatesSort"/>.
+    /// </remarks>
+    /// <param name="key">The key operated on.</param>
+    /// <param name="valueSize">The number of bytes to reserve for the value.</param>
+    /// <param name="reserved">A writable span over the reserved space when the call succeeds; otherwise empty.</param>
+    /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.NoOverwrite"/>, <see cref="CursorPutOptions.Current"/>, or <see cref="CursorPutOptions.AppendData"/>).</param>
+    /// <returns>The <see cref="MDBResultCode"/> of the operation.</returns>
+    public unsafe MDBResultCode Reserve(
+        scoped ReadOnlySpan<byte> key,
+        int valueSize,
+        out Span<byte> reserved,
+        CursorPutOptions options = CursorPutOptions.None)
+    {
+        if (valueSize < 0)
+            throw new ArgumentOutOfRangeException(nameof(valueSize), valueSize, "Value size cannot be negative.");
+
+        fixed (byte* keyPtr = key)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var mdbValue = new MDBValue(valueSize, null);
+
+            var result = mdb_cursor_put(_handle, ref mdbKey, ref mdbValue, options | CursorPutOptions.ReserveSpace);
+            reserved = result == MDBResultCode.Success ? mdbValue.AsWritableSpan() : default;
+            return result;
+        }
+    }
+
+    /// <summary>
     /// Store by cursor.
     /// This function stores key/data pairs into the database.
     /// If the function fails for any reason, the state of the cursor will be unchanged.

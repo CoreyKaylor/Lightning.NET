@@ -240,6 +240,43 @@ public sealed class LightningTransaction : IDisposable
     }
 
     /// <summary>
+    /// Reserve space for a value of the specified size directly in the database without copying input data,
+    /// returning a writable <see cref="Span{T}"/> pointing to the reserved database memory.
+    /// </summary>
+    /// <remarks>
+    /// The caller must populate all reserved bytes before the next write operation or the end of the transaction.
+    /// The returned span is only valid until the next write operation or the end of the transaction.
+    /// Must not be used on databases opened with <see cref="DatabaseOpenFlags.DuplicatesSort"/>.
+    /// </remarks>
+    /// <param name="db">The database to write to.</param>
+    /// <param name="key">A span containing the key to store.</param>
+    /// <param name="valueSize">The number of bytes to reserve for the value.</param>
+    /// <param name="reserved">A writable span over the reserved space when the call succeeds; otherwise empty.</param>
+    /// <param name="options">Additional put flags (e.g., <see cref="PutOptions.NoOverwrite"/> or <see cref="PutOptions.AppendData"/>).</param>
+    /// <returns>The <see cref="MDBResultCode"/> of the operation.</returns>
+    public unsafe MDBResultCode Reserve(
+        LightningDatabase db,
+        scoped ReadOnlySpan<byte> key,
+        int valueSize,
+        out Span<byte> reserved,
+        PutOptions options = PutOptions.None)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        if (valueSize < 0)
+            throw new ArgumentOutOfRangeException(nameof(valueSize), valueSize, "Value size cannot be negative.");
+
+        fixed (byte* keyPtr = key)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var mdbValue = new MDBValue(valueSize, null);
+
+            var result = mdb_put(_handle, db._handle, ref mdbKey, ref mdbValue, options | PutOptions.ReserveSpace);
+            reserved = result == MDBResultCode.Success ? mdbValue.AsWritableSpan() : default;
+            return result;
+        }
+    }
+
+    /// <summary>
     /// Delete items from a database.
     /// This function removes key/data pairs from the database.
     /// If the database does not support sorted duplicate data items (MDB_DUPSORT) the data parameter is ignored.

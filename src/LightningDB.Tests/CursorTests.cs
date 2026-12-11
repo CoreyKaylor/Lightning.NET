@@ -1097,4 +1097,49 @@ public class CursorTests : TestBase
                 .StatusCode.ShouldBe((int)MDBResultCode.Incompatible);
         }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
     }
+
+    public void cursor_reserve_writes_and_updates_values_zero_copy()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { PageSize = 4096 });
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            using (var c = tx.CreateCursor(db))
+            {
+                c.Reserve("a"u8, 5, out var buf1, CursorPutOptions.AppendData).ShouldBe(MDBResultCode.Success);
+                "first"u8.CopyTo(buf1);
+
+                // Replace current item in place via CursorPutOptions.Current
+                c.Reserve("a"u8, 5, out var bufUpdated, CursorPutOptions.Current).ShouldBe(MDBResultCode.Success);
+                "AFTER"u8.CopyTo(bufUpdated);
+
+                // NoOverwrite returns KeyExist with empty span
+                c.Reserve("a"u8, 5, out var conflictBuf, CursorPutOptions.NoOverwrite)
+                    .ShouldBe(MDBResultCode.KeyExist);
+                conflictBuf.IsEmpty.ShouldBeTrue();
+
+                // Large overflow-page value
+                c.Reserve("b"u8, 9000, out var bigBuf, CursorPutOptions.AppendData).ShouldBe(MDBResultCode.Success);
+                bigBuf.Fill(0xAB);
+
+                Should.Throw<ArgumentOutOfRangeException>(() => c.Reserve("c"u8, -5, out _));
+            }
+
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = rtx.OpenDatabase())
+        {
+            rtx.TryGetSpan(db, "a"u8, out var v1).ShouldBeTrue();
+            v1.SequenceEqual("AFTER"u8).ShouldBeTrue();
+
+            rtx.TryGetSpan(db, "b"u8, out var v2).ShouldBeTrue();
+            v2.Length.ShouldBe(9000);
+            v2[0].ShouldBe((byte)0xAB);
+            v2[^1].ShouldBe((byte)0xAB);
+        }
+    }
 }

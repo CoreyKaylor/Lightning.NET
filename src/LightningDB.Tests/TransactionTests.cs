@@ -829,4 +829,63 @@ public class TransactionTests : TestBase
                 .StatusCode.ShouldBe((int)MDBResultCode.BadValSize);
         });
     }
+
+    public void transaction_reserve_writes_inline_and_overflow_values_zero_copy()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { PageSize = 4096 });
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            // Inline value with scoped stackalloc key
+            Span<byte> reserved;
+            {
+                Span<byte> stackKey = stackalloc byte[4];
+                "k001"u8.CopyTo(stackKey);
+                tx.Reserve(db, stackKey, 12, out reserved, PutOptions.AppendData).ShouldBe(MDBResultCode.Success);
+            }
+            reserved.Length.ShouldBe(12);
+            "hello world!"u8.CopyTo(reserved);
+
+            // Large overflow-page value (12KB > 4KB page)
+            var largePayload = new byte[12 * 1024];
+            for (var i = 0; i < largePayload.Length; i++)
+                largePayload[i] = (byte)(i * 31);
+            tx.Reserve(db, "k002"u8, largePayload.Length, out var largeReserved, PutOptions.AppendData)
+                .ShouldBe(MDBResultCode.Success);
+            largeReserved.Length.ShouldBe(largePayload.Length);
+            largePayload.CopyTo(largeReserved);
+
+            // Zero-length reserve
+            tx.Reserve(db, "k003"u8, 0, out var emptyReserved, PutOptions.AppendData).ShouldBe(MDBResultCode.Success);
+            emptyReserved.Length.ShouldBe(0);
+
+            // NoOverwrite collision returns KeyExist and empty reserved span (never writable existing data)
+            tx.Reserve(db, "k001"u8, 12, out var existingReserved, PutOptions.NoOverwrite)
+                .ShouldBe(MDBResultCode.KeyExist);
+            existingReserved.IsEmpty.ShouldBeTrue();
+
+            // Negative size throws
+            Should.Throw<ArgumentOutOfRangeException>(() => tx.Reserve(db, "k004"u8, -1, out _));
+
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        // Verify persisted data in a fresh read transaction
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = rtx.OpenDatabase())
+        {
+            rtx.TryGetSpan(db, "k001"u8, out var v1).ShouldBeTrue();
+            v1.SequenceEqual("hello world!"u8).ShouldBeTrue();
+
+            rtx.TryGetSpan(db, "k002"u8, out var v2).ShouldBeTrue();
+            v2.Length.ShouldBe(12 * 1024);
+            for (var i = 0; i < v2.Length; i++)
+                v2[i].ShouldBe((byte)(i * 31));
+
+            rtx.TryGetSpan(db, "k003"u8, out var v3).ShouldBeTrue();
+            v3.Length.ShouldBe(0);
+        }
+    }
 }
