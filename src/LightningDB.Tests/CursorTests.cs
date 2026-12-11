@@ -634,10 +634,13 @@ public class CursorTests : TestBase
         using var tx = env.BeginTransaction();
         using var db = tx.OpenDatabase();
         var cursor = tx.CreateCursor(db);
+        var valueCursor = tx.CreateValueCursor(db);
         cursor.Put("k"u8, "v"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+        valueCursor.Put("k2"u8, "v2"u8).ShouldBe(MDBResultCode.Success);
 
         tx.Prepare().ShouldBe(MDBResultCode.Success);
         Should.NotThrow(() => cursor.Dispose());
+        valueCursor.Dispose();
         tx.Commit().ShouldBe(MDBResultCode.Success);
     }
     
