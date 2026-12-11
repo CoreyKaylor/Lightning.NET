@@ -393,8 +393,10 @@ public sealed class LightningTransaction : IDisposable
     {
         if (!IsReadOnly)
             throw new InvalidOperationException("Can't reset non-readonly transaction");
-        if(State != LightningTransactionState.Ready && State != LightningTransactionState.Done)
-            throw new InvalidOperationException("Transaction has already been reset");
+        if (ParentTransaction != null)
+            throw new InvalidOperationException("Can't reset a child transaction");
+        if (State != LightningTransactionState.Ready)
+            throw new InvalidOperationException("Transaction is not ready and cannot be reset");
 
         State = LightningTransactionState.Reset;
         mdb_txn_reset(_handle);
@@ -423,7 +425,6 @@ public sealed class LightningTransaction : IDisposable
         if (State != LightningTransactionState.Reset)
             throw new InvalidOperationException("Transaction should be reset first");
 
-        State = LightningTransactionState.Done;
         var result = mdb_txn_renew(_handle).ThrowOnError();
         State = LightningTransactionState.Ready;
         return result;
@@ -532,7 +533,7 @@ public sealed class LightningTransaction : IDisposable
     /// </summary>
     public void Abort()
     {
-        if(State != LightningTransactionState.Ready && State != LightningTransactionState.Prepared)
+        if (State is not (LightningTransactionState.Ready or LightningTransactionState.Prepared or LightningTransactionState.Reset))
             throw new InvalidOperationException("Transaction that is not ready cannot be aborted");
         State = LightningTransactionState.Done;
         mdb_txn_abort(_handle);
@@ -642,7 +643,7 @@ public sealed class LightningTransaction : IDisposable
         _disposed = true;
         if (!Environment.IsOpened)
             throw new InvalidOperationException("A transaction must be disposed before closing the environment");
-        if (State is LightningTransactionState.Ready or LightningTransactionState.Prepared && Environment.IsOpened)
+        if (State is LightningTransactionState.Ready or LightningTransactionState.Prepared or LightningTransactionState.Reset && Environment.IsOpened)
         {
             Abort();
         }

@@ -1028,4 +1028,76 @@ public class TransactionTests : TestBase
         tx1.Equals(tx2).ShouldBeFalse();
         tx1.Equals(tx1).ShouldBeTrue();
     }
+
+    public void reset_transaction_cannot_be_reset_after_done_or_on_child_and_can_be_aborted()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        // Committed read-only transaction must not allow Reset (would UAF freed MDB_txn)
+        using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+            Should.Throw<InvalidOperationException>(() => tx.Reset());
+        }
+
+        // Aborted read-only transaction must not allow Reset
+        using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            tx.Abort();
+            Should.Throw<InvalidOperationException>(() => tx.Reset());
+        }
+
+        // Reset read-only transaction can be aborted explicitly and disposed cleanly
+        using (var tx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            tx.Reset();
+            tx.State.ShouldBe(LightningTransactionState.Reset);
+            tx.Abort();
+            tx.State.ShouldBe(LightningTransactionState.Done);
+        }
+
+        // Nested read-only transaction under a write transaction cannot be reset
+        using (var parent = env.BeginTransaction())
+        using (var child = parent.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            Should.Throw<InvalidOperationException>(() => child.Reset());
+        }
+    }
+
+    public void failed_renew_keeps_transaction_in_reset_state_for_retry_and_dispose()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using var tx1 = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+        tx1.Reset();
+
+        using (var tx2 = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            var ex = Should.Throw<LightningException>(() => tx1.Renew());
+            ex.StatusCode.ShouldBe((int)MDBResultCode.BadRSlot);
+            tx1.State.ShouldBe(LightningTransactionState.Reset);
+        }
+
+        // After the active reader transaction on this thread ends, tx1 can still be renewed cleanly
+        tx1.Renew().ShouldBe(MDBResultCode.Success);
+        tx1.State.ShouldBe(LightningTransactionState.Ready);
+    }
+
+    public void disposing_reset_transaction_frees_native_handle_and_notls_reader_slot()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MaxReaders = 1 });
+        env.Open(EnvironmentOpenFlags.NoThreadLocalStorage);
+
+        var tx1 = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+        tx1.Reset();
+        tx1.Dispose();
+        tx1.State.ShouldBe(LightningTransactionState.Released);
+
+        // In MDB_NOTLS mode, mdb_txn_reset retains the reader slot until mdb_txn_abort frees the txn.
+        // If Dispose skipped mdb_txn_abort, this second BeginTransaction would throw MDB_READERS_FULL.
+        using var tx2 = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+        tx2.State.ShouldBe(LightningTransactionState.Ready);
+    }
 }
