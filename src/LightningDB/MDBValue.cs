@@ -93,7 +93,7 @@ public readonly unsafe struct MDBValue
     /// <param name="destination">The destination span to copy to</param>
     /// <exception cref="ArgumentException"><paramref name="destination"/> is shorter than the buffer.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void CopyTo(Span<byte> destination) => AsSpan().CopyTo(destination);
+    public void CopyTo(scoped Span<byte> destination) => AsSpan().CopyTo(destination);
 
     /// <summary>
     /// Copies the data of the buffer to a new array

@@ -16,7 +16,7 @@ public sealed class EncryptionConfiguration
     /// create a separate instance per environment.</param>
     /// <param name="key">The encryption key; copied defensively. The same key must be
     /// supplied every time the environment is opened.</param>
-    public EncryptionConfiguration(LightningCipher cipher, ReadOnlySpan<byte> key)
+    public EncryptionConfiguration(LightningCipher cipher, scoped ReadOnlySpan<byte> key)
     {
         Cipher = cipher ?? throw new ArgumentNullException(nameof(cipher));
         if (key.IsEmpty)

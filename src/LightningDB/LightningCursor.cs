@@ -93,7 +93,7 @@ public class LightningCursor : IDisposable
     /// </summary>
     /// <param name="key">Key</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
-    public MDBResultCode Set(ReadOnlySpan<byte> key)
+    public MDBResultCode Set(scoped ReadOnlySpan<byte> key)
     {
         return Get(CursorOperation.Set, key).resultCode;
     }
@@ -127,7 +127,7 @@ public class LightningCursor : IDisposable
     /// </summary>
     /// <param name="key">Key</param>
     /// <returns>Returns <see cref="MDBResultCode"/>, and <see cref="MDBValue"/> key/value</returns>
-    public (MDBResultCode resultCode, MDBValue key, MDBValue value) SetKey(ReadOnlySpan<byte> key)
+    public (MDBResultCode resultCode, MDBValue key, MDBValue value) SetKey(scoped ReadOnlySpan<byte> key)
     {
         return Get(CursorOperation.SetKey, key);
     }
@@ -177,7 +177,7 @@ public class LightningCursor : IDisposable
     /// <param name="key">Key.</param>
     /// <param name="value">Value</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
-    public MDBResultCode GetBoth(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
+    public MDBResultCode GetBoth(scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value)
     {
         return Get(CursorOperation.GetBoth, key, value).resultCode;
     }
@@ -199,7 +199,7 @@ public class LightningCursor : IDisposable
     /// <param name="key">Key</param>
     /// <param name="value">Value</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
-    public MDBResultCode GetBothRange(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
+    public MDBResultCode GetBothRange(scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value)
     {
         return Get(CursorOperation.GetBothRange, key, value).resultCode;
     }
@@ -240,7 +240,7 @@ public class LightningCursor : IDisposable
     /// </summary>
     /// <param name="key">Key</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
-    public MDBResultCode SetRange(ReadOnlySpan<byte> key)
+    public MDBResultCode SetRange(scoped ReadOnlySpan<byte> key)
     {
         return Get(CursorOperation.SetRange, key).resultCode;
     }
@@ -459,7 +459,7 @@ public class LightningCursor : IDisposable
         return Get(operation, key.AsSpan());
     }
 
-    private unsafe (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(CursorOperation operation, ReadOnlySpan<byte> key)
+    private unsafe (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(CursorOperation operation, scoped ReadOnlySpan<byte> key)
     {
         fixed (byte* keyPtr = key)
         {
@@ -472,7 +472,7 @@ public class LightningCursor : IDisposable
         }
     }
 
-    internal unsafe MDBResultCode SetRaw(ReadOnlySpan<byte> key, out MDBValue value)
+    internal unsafe MDBResultCode SetRaw(scoped ReadOnlySpan<byte> key, out MDBValue value)
     {
         fixed (byte* keyPtr = key)
         {
@@ -531,7 +531,7 @@ public class LightningCursor : IDisposable
         return Get(operation, key.AsSpan(), value.AsSpan());
     }
 
-    private unsafe (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(CursorOperation operation, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
+    private unsafe (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(CursorOperation operation, scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value)
     {
         fixed(byte* keyPtr = key)
         fixed(byte* valPtr = value)
@@ -586,7 +586,7 @@ public class LightningCursor : IDisposable
     ///     CursorPutOptions.AppendDuplicateData - as above, but for sorted dup data.
     /// </param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
-    public unsafe MDBResultCode Put(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, CursorPutOptions options)
+    public unsafe MDBResultCode Put(scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value, CursorPutOptions options)
     {
         fixed (byte* keyPtr = key)
         fixed (byte* valPtr = value)
@@ -594,7 +594,7 @@ public class LightningCursor : IDisposable
             var mdbKey = new MDBValue(key.Length, keyPtr);
             var mdbValue = new MDBValue(value.Length, valPtr);
 
-            return mdb_cursor_put(_handle, mdbKey, mdbValue, options);
+            return mdb_cursor_put(_handle, ref mdbKey, ref mdbValue, options);
         }
     }
 
@@ -640,6 +640,11 @@ public class LightningCursor : IDisposable
     /// </summary>
     /// <param name="key">The key operated on.</param>
     /// <param name="values">The data items operated on.</param>
+    /// <remarks>
+    /// Prefer <see cref="PutMultiple{T}(ReadOnlySpan{byte}, ReadOnlySpan{T}, CursorPutOptions)"/> or
+    /// <see cref="PutMultiple(ReadOnlySpan{byte}, ReadOnlySpan{byte}, int, CursorPutOptions)"/> for zero-copy,
+    /// allocation-free multi-value writes.
+    /// </remarks>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
     public unsafe MDBResultCode Put(byte[] key, byte[][] values)
     {
@@ -725,8 +730,8 @@ public class LightningCursor : IDisposable
     /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
     public unsafe MDBResultCode PutMultiple<T>(
-        ReadOnlySpan<byte> key,
-        ReadOnlySpan<T> values,
+        scoped ReadOnlySpan<byte> key,
+        scoped ReadOnlySpan<T> values,
         out int itemsStored,
         CursorPutOptions options = CursorPutOptions.None)
         where T : unmanaged
@@ -755,8 +760,8 @@ public class LightningCursor : IDisposable
     /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
     public MDBResultCode PutMultiple<T>(
-        ReadOnlySpan<byte> key,
-        ReadOnlySpan<T> values,
+        scoped ReadOnlySpan<byte> key,
+        scoped ReadOnlySpan<T> values,
         CursorPutOptions options = CursorPutOptions.None)
         where T : unmanaged
     {
@@ -774,8 +779,8 @@ public class LightningCursor : IDisposable
     /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
     public unsafe MDBResultCode PutMultiple(
-        ReadOnlySpan<byte> key,
-        ReadOnlySpan<byte> contiguousValues,
+        scoped ReadOnlySpan<byte> key,
+        scoped ReadOnlySpan<byte> contiguousValues,
         int elementSize,
         out int itemsStored,
         CursorPutOptions options = CursorPutOptions.None)
@@ -810,8 +815,8 @@ public class LightningCursor : IDisposable
     /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>
     public MDBResultCode PutMultiple(
-        ReadOnlySpan<byte> key,
-        ReadOnlySpan<byte> contiguousValues,
+        scoped ReadOnlySpan<byte> key,
+        scoped ReadOnlySpan<byte> contiguousValues,
         int elementSize,
         CursorPutOptions options = CursorPutOptions.None)
     {

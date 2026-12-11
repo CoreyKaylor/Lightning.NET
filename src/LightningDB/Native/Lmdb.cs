@@ -1,11 +1,8 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace LightningDB.Native;
-
-#if NET7_0_OR_GREATER
-using System.Runtime.CompilerServices;
-#endif
 
 public static partial class Lmdb
 {
@@ -728,6 +725,7 @@ public static partial class Lmdb
     /// <param name="env">The environment handle</param>
     /// <param name="size">The size in bytes</param>
     /// <returns>A result code indicating success or failure</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MDBResultCode mdb_env_set_mapsize(nint env, long size)
     {
         return mdb_env_set_mapsize(env, (nint)size);
@@ -742,6 +740,7 @@ public static partial class Lmdb
     /// <param name="value">The data to store</param>
     /// <param name="flags">Special options for this operation</param>
     /// <returns>A result code indicating success or failure</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MDBResultCode mdb_put(nint txn, uint dbi, MDBValue key, MDBValue value, PutOptions flags)
     {
         return mdb_put(txn, dbi, ref key, ref value, flags);
@@ -755,6 +754,7 @@ public static partial class Lmdb
     /// <param name="key">The key to delete</param>
     /// <param name="value">The data to delete</param>
     /// <returns>A result code indicating success or failure</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MDBResultCode mdb_del(nint txn, uint dbi, MDBValue key, MDBValue value)
     {
         return mdb_del(txn, dbi, ref key, ref value);
@@ -767,6 +767,7 @@ public static partial class Lmdb
     /// <param name="dbi">A database handle</param>
     /// <param name="key">The key to delete</param>
     /// <returns>A result code indicating success or failure</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MDBResultCode mdb_del(nint txn, uint dbi, MDBValue key)
     {
         return mdb_del(txn, dbi, ref key, 0);
@@ -780,6 +781,7 @@ public static partial class Lmdb
     /// <param name="value">The data to store</param>
     /// <param name="flags">Special options for this operation</param>
     /// <returns>A result code indicating success or failure</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MDBResultCode mdb_cursor_put(nint cursor, MDBValue key, MDBValue value, CursorPutOptions flags)
     {
         return mdb_cursor_put(cursor, ref key, ref value, flags);
@@ -794,6 +796,7 @@ public static partial class Lmdb
     /// <param name="data">This span must be pinned or stackalloc memory</param>
     /// <param name="flags">Special options for this operation</param>
     /// <returns>A result code indicating success or failure</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MDBResultCode mdb_cursor_put(nint cursor, ref MDBValue key, ref Span<MDBValue> data,
         CursorPutOptions flags)
     {

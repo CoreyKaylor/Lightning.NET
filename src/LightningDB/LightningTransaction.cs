@@ -190,7 +190,7 @@ public sealed class LightningTransaction : IDisposable
     /// <param name="db">The database to query.</param>
     /// <param name="key">A span containing the key to look up.</param>
     /// <returns>Requested value's byte array if exists, or null if not.</returns>
-    public unsafe (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(LightningDatabase db, ReadOnlySpan<byte> key)
+    public unsafe (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(LightningDatabase db, scoped ReadOnlySpan<byte> key)
     {
         ArgumentNullException.ThrowIfNull(db);
 
@@ -241,7 +241,7 @@ public sealed class LightningTransaction : IDisposable
     /// <param name="key">Key byte array.</param>
     /// <param name="value">Value byte array.</param>
     /// <param name="options">Operation options (optional).</param>
-    public unsafe MDBResultCode Put(LightningDatabase db, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value, PutOptions options = PutOptions.None)
+    public unsafe MDBResultCode Put(LightningDatabase db, scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value, PutOptions options = PutOptions.None)
     {
         ArgumentNullException.ThrowIfNull(db);
 
@@ -251,7 +251,7 @@ public sealed class LightningTransaction : IDisposable
             var mdbKey = new MDBValue(key.Length, keyPtr);
             var mdbValue = new MDBValue(value.Length, valuePtr);
 
-            return mdb_put(_handle, db._handle, mdbKey, mdbValue, options);
+            return mdb_put(_handle, db._handle, ref mdbKey, ref mdbValue, options);
         }
     }
 
@@ -319,7 +319,7 @@ public sealed class LightningTransaction : IDisposable
     /// <param name="db">A database handle returned by mdb_dbi_open()</param>
     /// <param name="key">The key to delete from the database</param>
     /// <param name="value">The data to delete (optional)</param>
-    public unsafe MDBResultCode Delete(LightningDatabase db, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
+    public unsafe MDBResultCode Delete(LightningDatabase db, scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value)
     {
         ArgumentNullException.ThrowIfNull(db);
 
@@ -329,10 +329,10 @@ public sealed class LightningTransaction : IDisposable
             var mdbKey = new MDBValue(key.Length, keyPtr);
             if (value.IsEmpty)
             {
-                return mdb_del(_handle, db._handle, mdbKey);
+                return mdb_del(_handle, db._handle, ref mdbKey, 0);
             }
             var mdbValue = new MDBValue(value.Length, valuePtr);
-            return mdb_del(_handle, db._handle, mdbKey, mdbValue);
+            return mdb_del(_handle, db._handle, ref mdbKey, ref mdbValue);
         }
     }
 
@@ -362,13 +362,13 @@ public sealed class LightningTransaction : IDisposable
     /// </summary>
     /// <param name="db">A database handle returned by mdb_dbi_open()</param>
     /// <param name="key">The key to delete from the database</param>
-    public unsafe MDBResultCode Delete(LightningDatabase db, ReadOnlySpan<byte> key)
+    public unsafe MDBResultCode Delete(LightningDatabase db, scoped ReadOnlySpan<byte> key)
     {
         ArgumentNullException.ThrowIfNull(db);
 
         fixed(byte* ptr = key) {
             var mdbKey = new MDBValue(key.Length, ptr);
-            return mdb_del(_handle, db._handle, mdbKey);
+            return mdb_del(_handle, db._handle, ref mdbKey, 0);
         }
     }
 
@@ -597,7 +597,7 @@ public sealed class LightningTransaction : IDisposable
     /// <param name="a">First item to compare</param>
     /// <param name="b">Second item to compare</param>
     /// <returns>Negative value if a is less than b, zero if equal, positive if a is greater than b</returns>
-    public unsafe int CompareKeys(LightningDatabase db, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    public unsafe int CompareKeys(LightningDatabase db, scoped ReadOnlySpan<byte> a, scoped ReadOnlySpan<byte> b)
     {
         ArgumentNullException.ThrowIfNull(db);
 
@@ -618,7 +618,7 @@ public sealed class LightningTransaction : IDisposable
     /// <param name="a">First item to compare</param>
     /// <param name="b">Second item to compare</param>
     /// <returns>Negative value if a is less than b, zero if equal, positive if a is greater than b</returns>
-    public unsafe int CompareData(LightningDatabase db, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    public unsafe int CompareData(LightningDatabase db, scoped ReadOnlySpan<byte> a, scoped ReadOnlySpan<byte> b)
     {
         ArgumentNullException.ThrowIfNull(db);
 

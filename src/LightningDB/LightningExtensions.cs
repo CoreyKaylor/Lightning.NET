@@ -98,7 +98,7 @@ public static class LightningExtensions
     /// <param name="key">The key with multiple values</param>
     /// <returns><see cref="MDBValue"/> representing each value for a given key</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static CursorDuplicateValuesEnumerable AllValuesFor(this LightningCursor cursor, ReadOnlySpan<byte> key)
+    public static CursorDuplicateValuesEnumerable AllValuesFor(this LightningCursor cursor, scoped ReadOnlySpan<byte> key)
     {
         ArgumentNullException.ThrowIfNull(cursor);
         var result = cursor.SetRaw(key, out var firstValue);
@@ -133,7 +133,7 @@ public static class LightningExtensions
     /// <param name="cursor"><see cref="LightningCursor"/></param>
     /// <param name="key">The key with fixed-size duplicate values.</param>
     /// <returns>A zero-allocation page-batched enumerable of <typeparamref name="T"/>.</returns>
-    public static CursorFixedValuesEnumerable<T> AllFixedValuesFor<T>(this LightningCursor cursor, ReadOnlySpan<byte> key)
+    public static CursorFixedValuesEnumerable<T> AllFixedValuesFor<T>(this LightningCursor cursor, scoped ReadOnlySpan<byte> key)
         where T : unmanaged
     {
         ArgumentNullException.ThrowIfNull(cursor);
@@ -180,7 +180,7 @@ public static class LightningExtensions
     /// <param name="cursor"><see cref="LightningCursor"/></param>
     /// <param name="key">The key with fixed-size duplicate values.</param>
     /// <returns>A zero-allocation enumerable yielding one <see cref="ReadOnlySpan{T}"/> per LMDB page.</returns>
-    public static CursorFixedValuePagesEnumerable<T> AllFixedValuePagesFor<T>(this LightningCursor cursor, ReadOnlySpan<byte> key)
+    public static CursorFixedValuePagesEnumerable<T> AllFixedValuePagesFor<T>(this LightningCursor cursor, scoped ReadOnlySpan<byte> key)
         where T : unmanaged
     {
         ArgumentNullException.ThrowIfNull(cursor);
@@ -244,7 +244,7 @@ public static class LightningExtensions
     /// <param name="value">A byte array containing the value found in the database, if it exists.</param>
     /// <returns>True if key exists, false if not.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, out byte[]? value)
+    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, scoped ReadOnlySpan<byte> key, out byte[]? value)
     {
         var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode == MDBResultCode.Success)
@@ -268,7 +268,7 @@ public static class LightningExtensions
     /// </param>
     /// <returns>True if key exists, false if not.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, byte[] destinationValueBuffer)
+    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, scoped ReadOnlySpan<byte> key, byte[] destinationValueBuffer)
     {
         var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode != MDBResultCode.Success)
@@ -298,7 +298,7 @@ public static class LightningExtensions
     /// </param>
     /// <returns>True if the key exists and the value was copied to <paramref name="destination"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, Span<byte> destination, out int valueLength)
+    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, scoped ReadOnlySpan<byte> key, scoped Span<byte> destination, out int valueLength)
     {
         var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode != MDBResultCode.Success)
@@ -321,7 +321,7 @@ public static class LightningExtensions
     /// <param name="destination">The writer to receive the value data.</param>
     /// <returns>True if key exists, false if not.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key, IBufferWriter<byte> destination)
+    public static bool TryGet(this LightningTransaction tx, LightningDatabase db, scoped ReadOnlySpan<byte> key, IBufferWriter<byte> destination)
     {
         var resultCode = tx.Get(db, key, out var valueSpan);
         if (resultCode != MDBResultCode.Success)
@@ -343,7 +343,7 @@ public static class LightningExtensions
     /// <param name="key">A span containing the key to look up.</param>
     /// <returns>True if key exists, false if not.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool ContainsKey(this LightningTransaction tx, LightningDatabase db, ReadOnlySpan<byte> key)
+    public static bool ContainsKey(this LightningTransaction tx, LightningDatabase db, scoped ReadOnlySpan<byte> key)
     {
         var resultCode = tx.Get(db, key, out _);
         if (resultCode == MDBResultCode.Success)

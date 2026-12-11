@@ -1100,4 +1100,47 @@ public class TransactionTests : TestBase
         using var tx2 = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
         tx2.State.ShouldBe(LightningTransactionState.Ready);
     }
+
+    public void span_apis_accept_stackalloc_buffers_without_ref_safety_errors()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MaxDatabases = 2 });
+        env.Open();
+
+        Span<byte> keyBuf = stackalloc byte[4];
+        Span<byte> valBuf = stackalloc byte[4];
+        Span<byte> destBuf = stackalloc byte[8];
+        Span<int> multiVals = stackalloc int[] { 10, 20, 30 };
+
+        "key1"u8.CopyTo(keyBuf);
+        "val1"u8.CopyTo(valBuf);
+
+        using var tx = env.BeginTransaction();
+        using var db = tx.OpenDatabase("dup", new DatabaseConfiguration
+        {
+            Flags = DatabaseOpenFlags.Create | DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.DuplicatesFixed
+        });
+
+        tx.Put(db, keyBuf, valBuf).ShouldBe(MDBResultCode.Success);
+        tx.ContainsKey(db, keyBuf).ShouldBeTrue();
+        tx.CompareKeys(db, keyBuf, keyBuf).ShouldBe(0);
+
+        // Previously failed to compile with CS8350 when keyBuf/destBuf were stackalloc spans
+        tx.TryGet(db, keyBuf, destBuf, out var length).ShouldBeTrue();
+        length.ShouldBe(4);
+        destBuf[..length].SequenceEqual("val1"u8).ShouldBeTrue();
+
+        tx.Delete(db, keyBuf, valBuf).ShouldBe(MDBResultCode.Success);
+
+        using var cursor = tx.CreateCursor(db);
+        cursor.PutMultiple<int>(keyBuf, multiVals).ShouldBe(MDBResultCode.Success);
+
+        // Previously failed to compile with CS8350 because AllFixedValuePagesFor returns a ref struct
+        var sum = 0;
+        foreach (var page in cursor.AllFixedValuePagesFor<int>(keyBuf))
+        {
+            foreach (var item in page)
+                sum += item;
+        }
+        sum.ShouldBe(60);
+    }
 }
