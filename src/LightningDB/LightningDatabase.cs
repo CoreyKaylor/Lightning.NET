@@ -60,7 +60,22 @@ public sealed class LightningDatabase : IDisposable
     /// </summary>
     public bool IsOpened { get; private set; }
 
-    public Stats DatabaseStats => _transaction.GetStats(this);
+    /// <summary>
+    /// Gets statistics for this database using the transaction that opened it.
+    /// Prefer <see cref="LightningTransaction.GetStats(LightningDatabase)"/> with an active transaction.
+    /// </summary>
+    public Stats DatabaseStats
+    {
+        get
+        {
+            if (_transaction.State != LightningTransactionState.Ready)
+                throw new LightningException(
+                    "The transaction that opened this database is no longer active. Use LightningTransaction.GetStats(LightningDatabase) instead.",
+                    (int)MDBResultCode.BadTxn);
+
+            return _transaction.GetStats(this);
+        }
+    }
 
     /// <summary>
     /// Database name.
@@ -90,9 +105,14 @@ public sealed class LightningDatabase : IDisposable
     /// </summary>
     public MDBResultCode Drop(LightningTransaction transaction)
     {
+        ArgumentNullException.ThrowIfNull(transaction);
+
         var result = mdb_drop(transaction._handle, _handle, true);
-        IsOpened = false;
-        _handle = default;
+        if (result == MDBResultCode.Success)
+        {
+            IsOpened = false;
+            _handle = default;
+        }
         return result;
     }
 
@@ -101,6 +121,8 @@ public sealed class LightningDatabase : IDisposable
     /// </summary>
     public MDBResultCode Truncate(LightningTransaction transaction)
     {
+        ArgumentNullException.ThrowIfNull(transaction);
+
         return mdb_drop(transaction._handle, _handle, false);
     }
 
@@ -114,7 +136,10 @@ public sealed class LightningDatabase : IDisposable
             return;
         _disposed = true;
         if (!IsOpened)
+        {
+            _pinnedConfig?.Dispose();
             return;
+        }
         if (!Environment.IsOpened && _closeOnDispose && disposing)
             throw new InvalidOperationException("A database must be disposed before closing the environment");
 

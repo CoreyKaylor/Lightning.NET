@@ -1,4 +1,5 @@
-﻿using Shouldly;
+﻿using System;
+using Shouldly;
 using static System.Text.Encoding;
 
 namespace LightningDB.Tests;
@@ -274,5 +275,59 @@ public class DatabaseTests : TestBase
             stats.LeafPages.ShouldBe(0);
             stats.BranchPages.ShouldBe(0);
         }
+    }
+
+    public void failed_drop_keeps_database_open_and_valid()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MaxDatabases = 2 });
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase("keepme", new DatabaseConfiguration { Flags = DatabaseOpenFlags.Create }))
+        {
+            tx.Put(db, "k"u8, "v"u8).ShouldBe(MDBResultCode.Success);
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        using (var db = rtx.OpenDatabase("keepme"))
+        {
+            db.Drop(rtx).ShouldBe(MDBResultCode.ReadOnly);
+            db.IsOpened.ShouldBeTrue();
+            db.IsReleased.ShouldBeFalse();
+
+            // Database handle remains usable after a failed Drop
+            rtx.TryGetSpan(db, "k"u8, out var val).ShouldBeTrue();
+            val.SequenceEqual("v"u8).ShouldBeTrue();
+
+            Should.Throw<ArgumentNullException>(() => db.Drop(null!));
+            Should.Throw<ArgumentNullException>(() => db.Truncate(null!));
+        }
+    }
+
+    public void database_stats_throws_safely_after_opening_readonly_transaction_ends()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using (var wtx = env.BeginTransaction())
+        using (var db = wtx.OpenDatabase())
+        {
+            wtx.Put(db, "k"u8, "v"u8).ShouldBe(MDBResultCode.Success);
+            wtx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        LightningDatabase dbFromReadTx;
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            dbFromReadTx = rtx.OpenDatabase();
+            dbFromReadTx.DatabaseStats.Entries.ShouldBe(1);
+            rtx.Commit().ShouldBe(MDBResultCode.Success);
+
+            // Opening read-only transaction was freed on Commit; accessing DatabaseStats must throw safely
+            var ex = Should.Throw<LightningException>(() => _ = dbFromReadTx.DatabaseStats);
+            ex.StatusCode.ShouldBe((int)MDBResultCode.BadTxn);
+        }
+        dbFromReadTx.Dispose();
     }
 }
