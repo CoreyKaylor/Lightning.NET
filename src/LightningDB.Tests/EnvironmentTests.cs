@@ -637,4 +637,44 @@ public class EnvironmentTests : TestBase
 
         Should.Throw<ArgumentOutOfRangeException>(() => env.MapSize = -1);
     }
+
+    public void stream_operations_reject_closed_stream_and_leave_open_handle_valid()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        using (var db = tx.OpenDatabase())
+        {
+            tx.Put(db, "k"u8, "v"u8).ShouldBe(MDBResultCode.Success);
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        // CopyToStream ref-counts SafeFileHandle and leaves the stream open/usable afterward
+        var copyDir = TempPath();
+        var copyFile = Path.Combine(copyDir, "data.mdb");
+        using (var stream = new FileStream(copyFile, FileMode.Create, FileAccess.ReadWrite))
+        {
+            env.CopyToStream(stream).ShouldBe(MDBResultCode.Success);
+            stream.SafeFileHandle.IsClosed.ShouldBeFalse();
+        }
+
+        using (var copied = CreateEnvironment(copyDir))
+        {
+            copied.Open(EnvironmentOpenFlags.ReadOnly);
+            using var tx = copied.BeginTransaction(TransactionBeginFlags.ReadOnly);
+            using var db = tx.OpenDatabase();
+            tx.TryGetSpan(db, "k"u8, out var val).ShouldBeTrue();
+            val.SequenceEqual("v"u8).ShouldBeTrue();
+        }
+
+        // Closed stream is rejected before native call
+        var closedPath = Path.Combine(TempPath(), "closed.mdb");
+        var closedStream = new FileStream(closedPath, FileMode.Create, FileAccess.ReadWrite);
+        closedStream.Dispose();
+
+        Should.Throw<ArgumentException>(() => env.CopyToStream(closedStream));
+        Should.Throw<ArgumentException>(() => env.IncrementalCopyToStream(closedStream, 1));
+        Should.Throw<ArgumentException>(() => env.LoadIncrementalFromStream(closedStream));
+    }
 }

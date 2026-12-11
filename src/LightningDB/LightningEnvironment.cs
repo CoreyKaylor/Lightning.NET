@@ -550,17 +550,28 @@ public sealed class LightningEnvironment : IDisposable
 
         EnsureOpened();
 
+        fileStream.Flush();
+
         // Get the SafeFileHandle from the FileStream
         var safeHandle = fileStream.SafeFileHandle;
         if (safeHandle == null || safeHandle.IsInvalid)
             throw new ArgumentException("Invalid file handle from FileStream", nameof(fileStream));
 
-        // Get the file descriptor as IntPtr/nint
-        var fd = safeHandle.DangerousGetHandle();
+        var addedRef = false;
+        try
+        {
+            safeHandle.DangerousAddRef(ref addedRef);
+            var fd = safeHandle.DangerousGetHandle();
 
-        return compact
-            ? mdb_env_copyfd2(_handle, fd, EnvironmentCopyFlags.Compact)
-            : mdb_env_copyfd(_handle, fd);
+            return compact
+                ? mdb_env_copyfd2(_handle, fd, EnvironmentCopyFlags.Compact)
+                : mdb_env_copyfd(_handle, fd);
+        }
+        finally
+        {
+            if (addedRef)
+                safeHandle.DangerousRelease();
+        }
     }
 
     /// <summary>
@@ -625,11 +636,23 @@ public sealed class LightningEnvironment : IDisposable
 
         EnsureOpened();
 
+        fileStream.Flush();
+
         var safeHandle = fileStream.SafeFileHandle;
         if (safeHandle == null || safeHandle.IsInvalid)
             throw new ArgumentException("Invalid file handle from FileStream", nameof(fileStream));
 
-        return mdb_env_incr_dumpfd(_handle, safeHandle.DangerousGetHandle(), (nuint)sinceTransactionId);
+        var addedRef = false;
+        try
+        {
+            safeHandle.DangerousAddRef(ref addedRef);
+            return mdb_env_incr_dumpfd(_handle, safeHandle.DangerousGetHandle(), (nuint)sinceTransactionId);
+        }
+        finally
+        {
+            if (addedRef)
+                safeHandle.DangerousRelease();
+        }
     }
 
     /// <summary>
@@ -656,7 +679,17 @@ public sealed class LightningEnvironment : IDisposable
         if (safeHandle == null || safeHandle.IsInvalid)
             throw new ArgumentException("Invalid file handle from FileStream", nameof(fileStream));
 
-        return mdb_env_incr_loadfd(_handle, safeHandle.DangerousGetHandle());
+        var addedRef = false;
+        try
+        {
+            safeHandle.DangerousAddRef(ref addedRef);
+            return mdb_env_incr_loadfd(_handle, safeHandle.DangerousGetHandle());
+        }
+        finally
+        {
+            if (addedRef)
+                safeHandle.DangerousRelease();
+        }
     }
 
     private void EnsureOpened()
