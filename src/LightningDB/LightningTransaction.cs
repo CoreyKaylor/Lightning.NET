@@ -1,4 +1,7 @@
 using System;
+#if NET5_0_OR_GREATER
+using System.Runtime.CompilerServices;
+#endif
 
 using static LightningDB.Native.Lmdb;
 
@@ -24,6 +27,9 @@ namespace LightningDB;
 /// 
 /// Cursors created within a transaction cannot span across transactions.
 /// </remarks>
+#if NET5_0_OR_GREATER
+[SkipLocalsInit]
+#endif
 public sealed class LightningTransaction : IDisposable
 {
     /// <summary>
@@ -469,7 +475,7 @@ public sealed class LightningTransaction : IDisposable
     public void Abort()
     {
         if(State != LightningTransactionState.Ready && State != LightningTransactionState.Prepared)
-            throw new InvalidOperationException("Transaction that is not ready cannot be committed");
+            throw new InvalidOperationException("Transaction that is not ready cannot be aborted");
         State = LightningTransactionState.Done;
         mdb_txn_abort(_handle);
     }
@@ -613,6 +619,6 @@ public sealed class LightningTransaction : IDisposable
     public override bool Equals(object? obj)
     {
         var tran = obj as LightningTransaction;
-        return tran != null && _handle.Equals(tran._handle);
+        return tran != null && _originalHandle.Equals(tran._originalHandle);
     }
 }

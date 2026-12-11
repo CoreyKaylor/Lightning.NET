@@ -7,10 +7,14 @@ namespace LightningDB;
 
 /// <summary>
 /// An allocation-free enumerable over the key/value pairs of a <see cref="LightningCursor"/>,
-/// starting at the cursor's current position. foreach binds to the struct enumerator with no
-/// allocations; the <see cref="IEnumerable{T}"/> implementation is available for LINQ at the
-/// cost of boxing the enumerator.
+/// advancing with <see cref="LightningCursor.Next"/> on each step (starting from the first entry
+/// if the cursor is unpositioned, or the entry after the cursor's current position). foreach binds
+/// to the struct enumerator with no allocations; the <see cref="IEnumerable{T}"/> implementation
+/// is available for LINQ at the cost of boxing the enumerator.
 /// </summary>
+#if NET5_0_OR_GREATER
+[SkipLocalsInit]
+#endif
 public readonly struct CursorEnumerable : IEnumerable<(MDBValue key, MDBValue value)>
 {
     private readonly LightningCursor _cursor;
@@ -39,7 +43,7 @@ public readonly struct CursorEnumerable : IEnumerable<(MDBValue key, MDBValue va
 
         public bool MoveNext()
         {
-            var (resultCode, key, value) = _cursor.Next();
+            var resultCode = _cursor.NextRaw(out var key, out var value);
             if (resultCode == MDBResultCode.Success)
             {
                 _current = (key, value);
@@ -67,6 +71,9 @@ public readonly struct CursorEnumerable : IEnumerable<(MDBValue key, MDBValue va
 /// is positioned on. Requires MDB_DUPSORT. foreach binds to the struct enumerator with no allocations;
 /// the <see cref="IEnumerable{T}"/> implementation is available for LINQ at the cost of boxing the enumerator.
 /// </summary>
+#if NET5_0_OR_GREATER
+[SkipLocalsInit]
+#endif
 public readonly struct CursorDuplicateValuesEnumerable : IEnumerable<MDBValue>
 {
     private readonly LightningCursor? _cursor;
@@ -139,6 +146,9 @@ public readonly struct CursorDuplicateValuesEnumerable : IEnumerable<MDBValue>
 /// via MDB_GET_MULTIPLE / MDB_NEXT_MULTIPLE (1 P/Invoke per page instead of 1 per item) and handles
 /// LMDB's single-item MDB_GET_MULTIPLE behavior transparently.
 /// </summary>
+#if NET5_0_OR_GREATER
+[SkipLocalsInit]
+#endif
 public readonly struct CursorFixedValuesEnumerable<T> : IEnumerable<T> where T : unmanaged
 {
     private readonly LightningCursor? _cursor;
@@ -228,6 +238,9 @@ public readonly struct CursorFixedValuesEnumerable<T> : IEnumerable<T> where T :
 /// A zero-allocation, stack-only enumerable yielding contiguous pages of fixed-size duplicate values
 /// as <see cref="ReadOnlySpan{T}"/> for a key in an <see cref="DatabaseOpenFlags.DuplicatesFixed"/> database.
 /// </summary>
+#if NET5_0_OR_GREATER
+[SkipLocalsInit]
+#endif
 public readonly ref struct CursorFixedValuePagesEnumerable<T> where T : unmanaged
 {
     private readonly LightningCursor? _cursor;

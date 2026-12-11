@@ -888,4 +888,21 @@ public class TransactionTests : TestBase
             v3.Length.ShouldBe(0);
         }
     }
+
+    public void distinct_disposed_transactions_preserve_equality_and_hashcode_contract()
+    {
+        using var env = CreateEnvironment();
+        env.Open(EnvironmentOpenFlags.NoThreadLocalStorage);
+
+        var tx1 = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+        var tx2 = env.BeginTransaction(TransactionBeginFlags.ReadOnly);
+        tx1.Equals(tx2).ShouldBeFalse();
+
+        tx1.Dispose();
+        tx2.Dispose();
+
+        // Two distinct transactions must not suddenly compare equal after both are disposed
+        tx1.Equals(tx2).ShouldBeFalse();
+        tx1.Equals(tx1).ShouldBeTrue();
+    }
 }

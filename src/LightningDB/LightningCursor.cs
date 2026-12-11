@@ -24,6 +24,9 @@ namespace LightningDB;
 /// A cursor maintains a position in the database and can be used for navigation and
 /// for operations like insertion, deletion, or retrieval of database records.
 /// </remarks>
+#if NET5_0_OR_GREATER
+[SkipLocalsInit]
+#endif
 public class LightningCursor : IDisposable
 {
     private nint _handle;
@@ -484,6 +487,14 @@ public class LightningCursor : IDisposable
         var mdbKey = default(MDBValue);
         value = default;
         return mdb_cursor_get(_handle, ref mdbKey, ref value, CursorOperation.NextDuplicate);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal MDBResultCode NextRaw(out MDBValue key, out MDBValue value)
+    {
+        key = default;
+        value = default;
+        return mdb_cursor_get(_handle, ref key, ref value, CursorOperation.Next);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
