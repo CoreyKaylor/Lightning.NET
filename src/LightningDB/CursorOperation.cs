@@ -93,5 +93,10 @@ public enum CursorOperation
     /// <summary>
     /// Position at first key greater than or equal to specified key.
     /// </summary>
-    SetRange
+    SetRange,
+
+    /// <summary>
+    /// Position at previous page and return up to a page of duplicate data items. Only for MDB_DUPFIXED
+    /// </summary>
+    PreviousMultiple
 }

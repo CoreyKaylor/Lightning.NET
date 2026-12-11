@@ -109,6 +109,100 @@ public static class LightningExtensions
     }
 
     /// <summary>
+    /// Enumerates all fixed-size duplicate values for a given key using page-batched
+    /// MDB_GET_MULTIPLE / MDB_NEXT_MULTIPLE reads. Requires <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="cursor"><see cref="LightningCursor"/></param>
+    /// <param name="key">The key with fixed-size duplicate values.</param>
+    /// <returns>A zero-allocation page-batched enumerable of <typeparamref name="T"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static CursorFixedValuesEnumerable<T> AllFixedValuesFor<T>(this LightningCursor cursor, byte[] key)
+        where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(cursor);
+        ArgumentNullException.ThrowIfNull(key);
+        return cursor.AllFixedValuesFor<T>(key.AsSpan());
+    }
+
+    /// <summary>
+    /// Enumerates all fixed-size duplicate values for a given key using page-batched
+    /// MDB_GET_MULTIPLE / MDB_NEXT_MULTIPLE reads. Requires <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="cursor"><see cref="LightningCursor"/></param>
+    /// <param name="key">The key with fixed-size duplicate values.</param>
+    /// <returns>A zero-allocation page-batched enumerable of <typeparamref name="T"/>.</returns>
+    public static CursorFixedValuesEnumerable<T> AllFixedValuesFor<T>(this LightningCursor cursor, ReadOnlySpan<byte> key)
+        where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(cursor);
+        var setResult = cursor.Set(key, out var firstValue);
+        setResult.ThrowOnReadError();
+        if (setResult != MDBResultCode.Success)
+            return default;
+
+        var multiResult = cursor.GetMultipleRaw(out var firstPage);
+        multiResult.ThrowOnReadError();
+        if (multiResult == MDBResultCode.Success && !firstPage.IsEmpty)
+        {
+            LightningCursor.CastFixedValues<T>(firstPage.AsSpan());
+            return new CursorFixedValuesEnumerable<T>(cursor, firstPage, hasMorePages: true);
+        }
+
+        // LMDB quirk: MDB_GET_MULTIPLE leaves data empty when a DUPFIXED key has only a single value.
+        LightningCursor.CastFixedValues<T>(firstValue.AsSpan());
+        return new CursorFixedValuesEnumerable<T>(cursor, firstValue, hasMorePages: false);
+    }
+
+    /// <summary>
+    /// Enumerates contiguous pages of fixed-size duplicate values for a given key as
+    /// <see cref="ReadOnlySpan{T}"/> slices. Requires <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="cursor"><see cref="LightningCursor"/></param>
+    /// <param name="key">The key with fixed-size duplicate values.</param>
+    /// <returns>A zero-allocation enumerable yielding one <see cref="ReadOnlySpan{T}"/> per LMDB page.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static CursorFixedValuePagesEnumerable<T> AllFixedValuePagesFor<T>(this LightningCursor cursor, byte[] key)
+        where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(cursor);
+        ArgumentNullException.ThrowIfNull(key);
+        return cursor.AllFixedValuePagesFor<T>(key.AsSpan());
+    }
+
+    /// <summary>
+    /// Enumerates contiguous pages of fixed-size duplicate values for a given key as
+    /// <see cref="ReadOnlySpan{T}"/> slices. Requires <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="cursor"><see cref="LightningCursor"/></param>
+    /// <param name="key">The key with fixed-size duplicate values.</param>
+    /// <returns>A zero-allocation enumerable yielding one <see cref="ReadOnlySpan{T}"/> per LMDB page.</returns>
+    public static CursorFixedValuePagesEnumerable<T> AllFixedValuePagesFor<T>(this LightningCursor cursor, ReadOnlySpan<byte> key)
+        where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(cursor);
+        var setResult = cursor.Set(key, out var firstValue);
+        setResult.ThrowOnReadError();
+        if (setResult != MDBResultCode.Success)
+            return default;
+
+        var multiResult = cursor.GetMultipleRaw(out var firstPage);
+        multiResult.ThrowOnReadError();
+        if (multiResult == MDBResultCode.Success && !firstPage.IsEmpty)
+        {
+            LightningCursor.CastFixedValues<T>(firstPage.AsSpan());
+            return new CursorFixedValuePagesEnumerable<T>(cursor, firstPage, hasMorePages: true);
+        }
+
+        // LMDB quirk: MDB_GET_MULTIPLE leaves data empty when a DUPFIXED key has only a single value.
+        LightningCursor.CastFixedValues<T>(firstValue.AsSpan());
+        return new CursorFixedValuePagesEnumerable<T>(cursor, firstValue, hasMorePages: false);
+    }
+
+    /// <summary>
     /// Tries to get a value by its key.
     /// </summary>
     /// <param name="tx">The transaction.</param>

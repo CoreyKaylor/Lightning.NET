@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 using static LightningDB.Native.Lmdb;
 
@@ -245,13 +247,75 @@ public class LightningCursor : IDisposable
     }
 
     /// <summary>
-    /// Return up to a page of duplicate data items at the next cursor position. Only for MDB_DUPFIXED
-    /// It is assumed you know the array size to break up a single byte[] into byte[][].
+    /// Return up to a page of duplicate data items at the next cursor position. Only for MDB_DUPFIXED.
     /// </summary>
-    /// <returns>Returns <see cref="MDBResultCode"/>, and <see cref="MDBValue"/> key will be empty here, values are 2D array</returns>
+    /// <returns>Returns <see cref="MDBResultCode"/>, empty key, and contiguous fixed-size duplicate values in <c>value</c>.</returns>
     public (MDBResultCode resultCode, MDBValue key, MDBValue value) NextMultiple()
     {
         return Get(CursorOperation.NextMultiple);
+    }
+
+    /// <summary>
+    /// Return up to a page of duplicate data items at the next cursor position as a zero-copy byte span.
+    /// Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <param name="values">Contiguous bytes of the retrieved duplicate items, or empty if none.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode NextMultiple(out ReadOnlySpan<byte> values)
+    {
+        var result = NextMultipleRaw(out var mdbValue);
+        values = result == MDBResultCode.Success ? mdbValue.AsSpan() : default;
+        return result;
+    }
+
+    /// <summary>
+    /// Return up to a page of duplicate data items at the next cursor position as a zero-copy typed span.
+    /// Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="values">Span of the retrieved duplicate items, or empty if none.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode NextMultiple<T>(out ReadOnlySpan<T> values) where T : unmanaged
+    {
+        var result = NextMultiple(out var bytes);
+        values = result == MDBResultCode.Success ? CastFixedValues<T>(bytes) : default;
+        return result;
+    }
+
+    /// <summary>
+    /// Position at previous page and return up to a page of duplicate data items. Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <returns>Returns <see cref="MDBResultCode"/>, empty key, and contiguous fixed-size duplicate values in <c>value</c>.</returns>
+    public (MDBResultCode resultCode, MDBValue key, MDBValue value) PreviousMultiple()
+    {
+        return Get(CursorOperation.PreviousMultiple);
+    }
+
+    /// <summary>
+    /// Position at previous page and return up to a page of duplicate data items as a zero-copy byte span.
+    /// Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <param name="values">Contiguous bytes of the retrieved duplicate items, or empty if none.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode PreviousMultiple(out ReadOnlySpan<byte> values)
+    {
+        var result = GetMultipleOperationRaw(CursorOperation.PreviousMultiple, out var mdbValue);
+        values = result == MDBResultCode.Success ? mdbValue.AsSpan() : default;
+        return result;
+    }
+
+    /// <summary>
+    /// Position at previous page and return up to a page of duplicate data items as a zero-copy typed span.
+    /// Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="values">Span of the retrieved duplicate items, or empty if none.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode PreviousMultiple<T>(out ReadOnlySpan<T> values) where T : unmanaged
+    {
+        var result = PreviousMultiple(out var bytes);
+        values = result == MDBResultCode.Success ? CastFixedValues<T>(bytes) : default;
+        return result;
     }
 
     /// <summary>
@@ -321,6 +385,35 @@ public class LightningCursor : IDisposable
         value = default;
         return mdb_cursor_get(_handle, ref mdbKey, ref value, CursorOperation.NextDuplicate);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal MDBResultCode GetMultipleRaw(out MDBValue value) =>
+        GetMultipleOperationRaw(CursorOperation.GetMultiple, out value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal MDBResultCode NextMultipleRaw(out MDBValue value) =>
+        GetMultipleOperationRaw(CursorOperation.NextMultiple, out value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private MDBResultCode GetMultipleOperationRaw(CursorOperation operation, out MDBValue value)
+    {
+        var mdbKey = default(MDBValue);
+        value = default;
+        return mdb_cursor_get(_handle, ref mdbKey, ref value, operation);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static unsafe ReadOnlySpan<T> CastFixedValues<T>(ReadOnlySpan<byte> bytes) where T : unmanaged
+    {
+        if (bytes.Length % sizeof(T) != 0)
+            ThrowMismatchedFixedSize<T>(bytes.Length);
+        return MemoryMarshal.Cast<byte, T>(bytes);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static unsafe void ThrowMismatchedFixedSize<T>(int byteLength) where T : unmanaged =>
+        throw new InvalidOperationException(
+            $"Retrieved duplicate data length ({byteLength} bytes) is not a multiple of sizeof({typeof(T).Name}) ({sizeof(T)} bytes).");
 
     private (MDBResultCode resultCode, MDBValue key, MDBValue value) Get(CursorOperation operation, byte[] key, byte[] value)
     {
@@ -477,13 +570,143 @@ public class LightningCursor : IDisposable
     }
 
     /// <summary>
-    /// Return up to a page of the duplicate data items at the current cursor position. Only for MDB_DUPFIXED
-    /// It is assumed you know the array size to break up a single byte[] into byte[][].
+    /// Store multiple contiguous fixed-size data elements for a key in a single request without intermediate allocations or copies.
+    /// May only be used on databases opened with <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
     /// </summary>
-    /// <returns>Returns <see cref="MDBResultCode"/>, and <see cref="MDBValue"/> key will be empty here, values are 2D array</returns>
+    /// <typeparam name="T">The unmanaged element type.</typeparam>
+    /// <param name="key">The key operated on.</param>
+    /// <param name="values">Contiguous span of fixed-size values to store.</param>
+    /// <param name="itemsStored">The number of elements actually stored by LMDB.</param>
+    /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public unsafe MDBResultCode PutMultiple<T>(
+        ReadOnlySpan<byte> key,
+        ReadOnlySpan<T> values,
+        out int itemsStored,
+        CursorPutOptions options = CursorPutOptions.None)
+        where T : unmanaged
+    {
+        fixed (byte* keyPtr = key)
+        fixed (T* valuesPtr = values)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var dataBuffer = stackalloc MDBValue[2];
+            dataBuffer[0] = new MDBValue(sizeof(T), (byte*)valuesPtr);
+            dataBuffer[1] = new MDBValue(values.Length, null);
+
+            var result = mdb_cursor_put(_handle, ref mdbKey, ref dataBuffer[0], options | CursorPutOptions.MultipleData);
+            itemsStored = (int)dataBuffer[1].size;
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Store multiple contiguous fixed-size data elements for a key in a single request without intermediate allocations or copies.
+    /// May only be used on databases opened with <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type.</typeparam>
+    /// <param name="key">The key operated on.</param>
+    /// <param name="values">Contiguous span of fixed-size values to store.</param>
+    /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode PutMultiple<T>(
+        ReadOnlySpan<byte> key,
+        ReadOnlySpan<T> values,
+        CursorPutOptions options = CursorPutOptions.None)
+        where T : unmanaged
+    {
+        return PutMultiple(key, values, out _, options);
+    }
+
+    /// <summary>
+    /// Store multiple contiguous fixed-size byte elements for a key in a single request without intermediate allocations or copies.
+    /// May only be used on databases opened with <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <param name="key">The key operated on.</param>
+    /// <param name="contiguousValues">Contiguous buffer containing <c>contiguousValues.Length / elementSize</c> elements.</param>
+    /// <param name="elementSize">The fixed byte size of each element.</param>
+    /// <param name="itemsStored">The number of elements actually stored by LMDB.</param>
+    /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public unsafe MDBResultCode PutMultiple(
+        ReadOnlySpan<byte> key,
+        ReadOnlySpan<byte> contiguousValues,
+        int elementSize,
+        out int itemsStored,
+        CursorPutOptions options = CursorPutOptions.None)
+    {
+        if (elementSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(elementSize), elementSize, "Element size must be greater than zero.");
+        if (contiguousValues.Length % elementSize != 0)
+            throw new ArgumentException("Contiguous values length must be an exact multiple of elementSize.", nameof(contiguousValues));
+
+        var count = contiguousValues.Length / elementSize;
+        fixed (byte* keyPtr = key)
+        fixed (byte* valuesPtr = contiguousValues)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var dataBuffer = stackalloc MDBValue[2];
+            dataBuffer[0] = new MDBValue(elementSize, valuesPtr);
+            dataBuffer[1] = new MDBValue(count, null);
+
+            var result = mdb_cursor_put(_handle, ref mdbKey, ref dataBuffer[0], options | CursorPutOptions.MultipleData);
+            itemsStored = (int)dataBuffer[1].size;
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Store multiple contiguous fixed-size byte elements for a key in a single request without intermediate allocations or copies.
+    /// May only be used on databases opened with <see cref="DatabaseOpenFlags.DuplicatesFixed"/>.
+    /// </summary>
+    /// <param name="key">The key operated on.</param>
+    /// <param name="contiguousValues">Contiguous buffer containing <c>contiguousValues.Length / elementSize</c> elements.</param>
+    /// <param name="elementSize">The fixed byte size of each element.</param>
+    /// <param name="options">Additional cursor put flags (e.g., <see cref="CursorPutOptions.AppendDuplicateData"/> or <see cref="CursorPutOptions.NoDuplicateData"/>).</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode PutMultiple(
+        ReadOnlySpan<byte> key,
+        ReadOnlySpan<byte> contiguousValues,
+        int elementSize,
+        CursorPutOptions options = CursorPutOptions.None)
+    {
+        return PutMultiple(key, contiguousValues, elementSize, out _, options);
+    }
+
+    /// <summary>
+    /// Return up to a page of the duplicate data items at the current cursor position. Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <returns>Returns <see cref="MDBResultCode"/>, empty key, and contiguous fixed-size duplicate values in <c>value</c>.</returns>
     public (MDBResultCode resultCode, MDBValue key, MDBValue value) GetMultiple()
     {
         return Get(CursorOperation.GetMultiple);
+    }
+
+    /// <summary>
+    /// Return up to a page of the duplicate data items at the current cursor position as a zero-copy byte span.
+    /// Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <param name="values">Contiguous bytes of the retrieved duplicate items, or empty if none.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode GetMultiple(out ReadOnlySpan<byte> values)
+    {
+        var result = GetMultipleRaw(out var mdbValue);
+        values = result == MDBResultCode.Success ? mdbValue.AsSpan() : default;
+        return result;
+    }
+
+    /// <summary>
+    /// Return up to a page of the duplicate data items at the current cursor position as a zero-copy typed span.
+    /// Only for MDB_DUPFIXED.
+    /// </summary>
+    /// <typeparam name="T">The unmanaged element type matching the fixed duplicate item size.</typeparam>
+    /// <param name="values">Span of the retrieved duplicate items, or empty if none.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode GetMultiple<T>(out ReadOnlySpan<T> values) where T : unmanaged
+    {
+        var result = GetMultiple(out var bytes);
+        values = result == MDBResultCode.Success ? CastFixedValues<T>(bytes) : default;
+        return result;
     }
 
     /// <summary>

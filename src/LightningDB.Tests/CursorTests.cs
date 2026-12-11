@@ -945,4 +945,156 @@ public class CursorTests : TestBase
             values[0].ShouldBe("val"u8.ToArray());
         }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
     }
+
+    public void should_put_and_get_multiple_with_typed_spans_across_pages()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { PageSize = 4096 });
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            // 2500 * 4 bytes = 10000 bytes -> guaranteed to span multiple 4KB LMDB pages
+            var expected = Enumerable.Range(1, 2500).ToArray();
+            c.PutMultiple("multi"u8, expected.AsSpan(), out var stored, CursorPutOptions.AppendDuplicateData)
+                .ShouldBe(MDBResultCode.Success);
+            stored.ShouldBe(expected.Length);
+
+            // Forward page iteration via GetMultiple<int> + NextMultiple<int>
+            c.Set("multi"u8).ShouldBe(MDBResultCode.Success);
+            var forwardPages = new System.Collections.Generic.List<int[]>();
+            var rc = c.GetMultiple<int>(out var page);
+            while (rc == MDBResultCode.Success)
+            {
+                forwardPages.Add(page.ToArray());
+                rc = c.NextMultiple<int>(out page);
+            }
+            rc.ShouldBe(MDBResultCode.NotFound);
+            forwardPages.Count.ShouldBeGreaterThan(1);
+            forwardPages.SelectMany(p => p).ToArray().ShouldBe(expected);
+
+            // Backward page iteration via PreviousMultiple<int> starting from the last page
+            // (after forward scan reached EOF on the last page, PreviousMultiple steps to each preceding page)
+            var backwardPages = new System.Collections.Generic.List<int[]> { forwardPages[^1] };
+            while ((rc = c.PreviousMultiple<int>(out page)) == MDBResultCode.Success)
+            {
+                backwardPages.Add(page.ToArray());
+            }
+            rc.ShouldBe(MDBResultCode.NotFound);
+            backwardPages.Count.ShouldBe(forwardPages.Count);
+            backwardPages.Reverse();
+            backwardPages.SelectMany(p => p).ToArray().ShouldBe(expected);
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.IntegerDuplicates | DatabaseOpenFlags.Create);
+    }
+
+    public void should_put_multiple_with_raw_byte_span_and_validate_arguments()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            // 3 fixed 3-byte elements packed contiguously
+            byte[] packed = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+            c.PutMultiple("raw"u8, packed, elementSize: 3, out var stored).ShouldBe(MDBResultCode.Success);
+            stored.ShouldBe(3);
+
+            c.Set("raw"u8).ShouldBe(MDBResultCode.Success);
+            c.GetMultiple(out var bytes).ShouldBe(MDBResultCode.Success);
+            bytes.SequenceEqual(packed).ShouldBeTrue();
+
+            Should.Throw<ArgumentOutOfRangeException>(() => c.PutMultiple("raw"u8, packed, elementSize: 0));
+            Should.Throw<ArgumentOutOfRangeException>(() => c.PutMultiple("raw"u8, packed, elementSize: -1));
+            Should.Throw<ArgumentException>(() => c.PutMultiple("raw"u8, packed, elementSize: 4));
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.Create);
+    }
+
+    public void put_multiple_reports_partial_items_stored_on_duplicate_error()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            int[] initial = [1, 2];
+            c.PutMultiple("dup"u8, initial.AsSpan()).ShouldBe(MDBResultCode.Success);
+
+            // 3 succeeds, then 2 collides with NoDuplicateData -> itemsStored == 1
+            int[] batch = [3, 2, 4];
+            var rc = c.PutMultiple("dup"u8, batch.AsSpan(), out var itemsStored, CursorPutOptions.NoDuplicateData);
+            rc.ShouldBe(MDBResultCode.KeyExist);
+            itemsStored.ShouldBe(1);
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.IntegerDuplicates | DatabaseOpenFlags.Create);
+    }
+
+    public void all_fixed_values_and_pages_handle_missing_single_and_multipage_keys()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { PageSize = 4096 });
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            // Single-item key (exercises LMDB's 1-item MDB_GET_MULTIPLE quirk)
+            int[] single = [42];
+            c.PutMultiple("k2_single"u8, single.AsSpan()).ShouldBe(MDBResultCode.Success);
+
+            // Multi-page key (2500 ints = 10000 bytes -> spans multiple 4KB pages)
+            var multi = Enumerable.Range(100, 2500).ToArray();
+            c.PutMultiple("k4_multi"u8, multi.AsSpan()).ShouldBe(MDBResultCode.Success);
+
+            // Missing keys (before, between, after)
+            c.AllFixedValuesFor<int>("k1_missing"u8).ToArray().ShouldBeEmpty();
+            c.AllFixedValuesFor<int>("k3_missing"u8).ToArray().ShouldBeEmpty();
+            c.AllFixedValuesFor<int>("k5_missing"u8).ToArray().ShouldBeEmpty();
+
+            var missingPageCount = 0;
+            foreach (var _ in c.AllFixedValuePagesFor<int>("k1_missing"u8))
+                missingPageCount++;
+            missingPageCount.ShouldBe(0);
+
+            // Single-item key via AllFixedValuesFor<int> and AllFixedValuePagesFor<int>
+            var singleResult = new System.Collections.Generic.List<int>();
+            foreach (var v in c.AllFixedValuesFor<int>("k2_single"u8))
+                singleResult.Add(v);
+            singleResult.ToArray().ShouldBe(single);
+
+            var singlePageResult = new System.Collections.Generic.List<int>();
+            var singlePages = 0;
+            foreach (var page in c.AllFixedValuePagesFor<int>("k2_single"u8))
+            {
+                singlePages++;
+                foreach (var v in page)
+                    singlePageResult.Add(v);
+            }
+            singlePages.ShouldBe(1);
+            singlePageResult.ToArray().ShouldBe(single);
+
+            // Multi-page key via AllFixedValuesFor<int> and AllFixedValuePagesFor<int>
+            var multiResult = new System.Collections.Generic.List<int>(multi.Length);
+            foreach (var v in c.AllFixedValuesFor<int>("k4_multi"u8))
+                multiResult.Add(v);
+            multiResult.ToArray().ShouldBe(multi);
+
+            var multiPageResult = new System.Collections.Generic.List<int>(multi.Length);
+            var multiPages = 0;
+            foreach (var page in c.AllFixedValuePagesFor<int>("k4_multi"u8))
+            {
+                multiPages++;
+                foreach (var v in page)
+                    multiPageResult.Add(v);
+            }
+            multiPages.ShouldBeGreaterThan(1);
+            multiPageResult.ToArray().ShouldBe(multi);
+
+            // Wrong element size (sizeof(long) = 8 vs 4-byte single item) throws
+            Should.Throw<InvalidOperationException>(() => c.AllFixedValuesFor<long>("k2_single"u8));
+        }, DatabaseOpenFlags.DuplicatesFixed | DatabaseOpenFlags.IntegerDuplicates | DatabaseOpenFlags.Create);
+    }
+
+    public void all_fixed_values_throws_incompatible_on_non_dupfixed_database()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            c.Put("k"u8, BitConverter.GetBytes(1), CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+            Should.Throw<LightningException>(() => c.AllFixedValuesFor<int>("k"u8))
+                .StatusCode.ShouldBe((int)MDBResultCode.Incompatible);
+        }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
+    }
 }
