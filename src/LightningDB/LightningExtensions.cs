@@ -101,7 +101,7 @@ public static class LightningExtensions
     public static CursorDuplicateValuesEnumerable AllValuesFor(this LightningCursor cursor, ReadOnlySpan<byte> key)
     {
         ArgumentNullException.ThrowIfNull(cursor);
-        var result = cursor.Set(key, out var firstValue);
+        var result = cursor.SetRaw(key, out var firstValue);
         result.ThrowOnReadError();
         return result == MDBResultCode.Success
             ? new CursorDuplicateValuesEnumerable(cursor, firstValue)
@@ -137,7 +137,7 @@ public static class LightningExtensions
         where T : unmanaged
     {
         ArgumentNullException.ThrowIfNull(cursor);
-        var setResult = cursor.Set(key, out var firstValue);
+        var setResult = cursor.SetRaw(key, out var firstValue);
         setResult.ThrowOnReadError();
         if (setResult != MDBResultCode.Success)
             return default;
@@ -184,7 +184,7 @@ public static class LightningExtensions
         where T : unmanaged
     {
         ArgumentNullException.ThrowIfNull(cursor);
-        var setResult = cursor.Set(key, out var firstValue);
+        var setResult = cursor.SetRaw(key, out var firstValue);
         setResult.ThrowOnReadError();
         if (setResult != MDBResultCode.Success)
             return default;

@@ -71,6 +71,11 @@ public class LightningCursor : IDisposable
     public LightningDatabase Database { get; }
 
     /// <summary>
+    /// Returns true if the cursor is currently positioned on a named sub-database record in the main database.
+    /// </summary>
+    public bool IsDatabase => mdb_cursor_is_db(_handle) != 0;
+
+    /// <summary>
     /// Position at specified key, if key is not found index will be positioned to closest match.
     /// </summary>
     /// <param name="key">Key</param>
@@ -91,6 +96,20 @@ public class LightningCursor : IDisposable
     }
 
     /// <summary>
+    /// Position at specified key and retrieve its value as a zero-copy span in a single native call.
+    /// If the key is not found, the cursor is positioned at the closest match and <paramref name="value"/> is empty.
+    /// </summary>
+    /// <param name="key">Key</param>
+    /// <param name="value">The value at the key when found; otherwise empty.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public MDBResultCode Set(scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
+    {
+        var result = SetRaw(key, out var mdbValue);
+        value = result == MDBResultCode.Success ? mdbValue.AsSpan() : default;
+        return result;
+    }
+
+    /// <summary>
     /// Moves to the key and populates Current with the values stored.
     /// </summary>
     /// <param name="key">Key</param>
@@ -108,6 +127,34 @@ public class LightningCursor : IDisposable
     public (MDBResultCode resultCode, MDBValue key, MDBValue value) SetKey(ReadOnlySpan<byte> key)
     {
         return Get(CursorOperation.SetKey, key);
+    }
+
+    /// <summary>
+    /// Position at specified key and return both the stored key and value as zero-copy spans in a single native call.
+    /// </summary>
+    /// <param name="key">Key to seek.</param>
+    /// <param name="matchedKey">The stored key when found; otherwise empty.</param>
+    /// <param name="value">The stored value when found; otherwise empty.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public unsafe MDBResultCode SetKey(scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> matchedKey, out ReadOnlySpan<byte> value)
+    {
+        fixed (byte* keyPtr = key)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var mdbValue = default(MDBValue);
+            var result = mdb_cursor_get(_handle, ref mdbKey, ref mdbValue, CursorOperation.SetKey);
+            if (result == MDBResultCode.Success)
+            {
+                matchedKey = mdbKey.AsSpan();
+                value = mdbValue.AsSpan();
+            }
+            else
+            {
+                matchedKey = default;
+                value = default;
+            }
+            return result;
+        }
     }
 
     /// <summary>
@@ -155,6 +202,27 @@ public class LightningCursor : IDisposable
     }
 
     /// <summary>
+    /// Position at key and nearest duplicate data item greater than or equal to <paramref name="value"/>,
+    /// returning the matched data item as a zero-copy span in a single native call. Only for MDB_DUPSORT.
+    /// </summary>
+    /// <param name="key">Key</param>
+    /// <param name="value">Lower bound duplicate value to seek.</param>
+    /// <param name="matchedValue">The matched duplicate value when found; otherwise empty.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public unsafe MDBResultCode GetBothRange(scoped ReadOnlySpan<byte> key, scoped ReadOnlySpan<byte> value, out ReadOnlySpan<byte> matchedValue)
+    {
+        fixed (byte* keyPtr = key)
+        fixed (byte* valPtr = value)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var mdbValue = new MDBValue(value.Length, valPtr);
+            var result = mdb_cursor_get(_handle, ref mdbKey, ref mdbValue, CursorOperation.GetBothRange);
+            matchedValue = result == MDBResultCode.Success ? mdbValue.AsSpan() : default;
+            return result;
+        }
+    }
+
+    /// <summary>
     /// Position at first key greater than or equal to specified key.
     /// </summary>
     /// <param name="key">Key</param>
@@ -172,6 +240,35 @@ public class LightningCursor : IDisposable
     public MDBResultCode SetRange(ReadOnlySpan<byte> key)
     {
         return Get(CursorOperation.SetRange, key).resultCode;
+    }
+
+    /// <summary>
+    /// Position at first key greater than or equal to <paramref name="key"/> and return both the matched key
+    /// and value as zero-copy spans in a single native call.
+    /// </summary>
+    /// <param name="key">Lower bound key to seek.</param>
+    /// <param name="matchedKey">The first stored key greater than or equal to <paramref name="key"/> when found; otherwise empty.</param>
+    /// <param name="value">The value associated with <paramref name="matchedKey"/> when found; otherwise empty.</param>
+    /// <returns>Returns <see cref="MDBResultCode"/></returns>
+    public unsafe MDBResultCode SetRange(scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> matchedKey, out ReadOnlySpan<byte> value)
+    {
+        fixed (byte* keyPtr = key)
+        {
+            var mdbKey = new MDBValue(key.Length, keyPtr);
+            var mdbValue = default(MDBValue);
+            var result = mdb_cursor_get(_handle, ref mdbKey, ref mdbValue, CursorOperation.SetRange);
+            if (result == MDBResultCode.Success)
+            {
+                matchedKey = mdbKey.AsSpan();
+                value = mdbValue.AsSpan();
+            }
+            else
+            {
+                matchedKey = default;
+                value = default;
+            }
+            return result;
+        }
     }
 
     /// <summary>
@@ -365,11 +462,14 @@ public class LightningCursor : IDisposable
         {
             var mdbKey = new MDBValue(key.Length, keyPtr);
             var mdbValue = new MDBValue();
-            return (mdb_cursor_get(_handle, ref mdbKey, ref mdbValue, operation), mdbKey, mdbValue);
+            var result = mdb_cursor_get(_handle, ref mdbKey, ref mdbValue, operation);
+            return result == MDBResultCode.Success
+                ? (result, mdbKey, mdbValue)
+                : (result, default, default);
         }
     }
 
-    internal unsafe MDBResultCode Set(ReadOnlySpan<byte> key, out MDBValue value)
+    internal unsafe MDBResultCode SetRaw(ReadOnlySpan<byte> key, out MDBValue value)
     {
         fixed (byte* keyPtr = key)
         {
@@ -442,7 +542,7 @@ public class LightningCursor : IDisposable
     /// <param name="value">The data operated on.</param>
     /// <param name="options">
     /// Options for this operation. This parameter must be set to 0 or one of the values described here.
-    ///     CursorPutOptions.Current - overwrite the data of the key/data pair to which the cursor refers with the specified data item. The key parameter is ignored.
+    ///     CursorPutOptions.Current - overwrite the data of the key/data pair to which the cursor refers with the specified data item. The key parameter must still be provided and must match the current key.
     ///     CursorPutOptions.NoDuplicateData - enter the new key/data pair only if it does not already appear in the database. This flag may only be specified if the database was opened with MDB_DUPSORT. The function will return MDB_KEYEXIST if the key/data pair already appears in the database.
     ///     CursorPutOptions.NoOverwrite - enter the new key/data pair only if the key does not already appear in the database. The function will return MDB_KEYEXIST if the key already appears in the database, even if the database supports duplicates (MDB_DUPSORT).
     ///     CursorPutOptions.ReserveSpace - reserve space for data of the given size, but don't copy the given data. Instead, return a pointer to the reserved space, which the caller can fill in later. This saves an extra memcpy if the data is being generated later.
@@ -467,7 +567,7 @@ public class LightningCursor : IDisposable
     /// <param name="value">The data operated on.</param>
     /// <param name="options">
     /// Options for this operation. This parameter must be set to 0 or one of the values described here.
-    ///     CursorPutOptions.Current - overwrite the data of the key/data pair to which the cursor refers with the specified data item. The key parameter is ignored.
+    ///     CursorPutOptions.Current - overwrite the data of the key/data pair to which the cursor refers with the specified data item. The key parameter must still be provided and must match the current key.
     ///     CursorPutOptions.NoDuplicateData - enter the new key/data pair only if it does not already appear in the database. This flag may only be specified if the database was opened with MDB_DUPSORT. The function will return MDB_KEYEXIST if the key/data pair already appears in the database.
     ///     CursorPutOptions.NoOverwrite - enter the new key/data pair only if the key does not already appear in the database. The function will return MDB_KEYEXIST if the key already appears in the database, even if the database supports duplicates (MDB_DUPSORT).
     ///     CursorPutOptions.ReserveSpace - reserve space for data of the given size, but don't copy the given data. Instead, return a pointer to the reserved space, which the caller can fill in later. This saves an extra memcpy if the data is being generated later.
@@ -808,7 +908,7 @@ public class LightningCursor : IDisposable
     /// <summary>
     /// Return count of duplicates for current key.
     ///
-    /// This call is only valid on databases that support sorted duplicate data items DatabaseOpenFlags.DuplicatesFixed.
+    /// This call is only valid on databases that support sorted duplicate data items (DatabaseOpenFlags.DuplicatesSort).
     /// </summary>
     /// <param name="value">Output parameter where the duplicate count will be stored.</param>
     /// <returns>Returns <see cref="MDBResultCode"/></returns>

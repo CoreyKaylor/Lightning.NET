@@ -585,6 +585,15 @@ public static partial class Lmdb
     public static partial uint mdb_cursor_dbi(nint cursor);
 
     /// <summary>
+    /// Checks if the cursor is pointing to a named database record.
+    /// </summary>
+    /// <param name="cursor">A cursor handle</param>
+    /// <returns>1 if the current record is a named database, 0 otherwise</returns>
+    [LibraryImport(MDB_DLL_NAME)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int mdb_cursor_is_db(nint cursor);
+
+    /// <summary>
     /// Retrieves key/data pairs from the database using a cursor.
     /// </summary>
     /// <param name="cursor">A cursor handle</param>
@@ -1322,6 +1331,14 @@ public static partial class Lmdb
         /// <returns>A result code indicating success or failure</returns>
         [DllImport(MDB_DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
         public static extern MDBResultCode mdb_cursor_renew(nint txn, nint cursor);
+
+        /// <summary>
+        /// Checks if the cursor is pointing to a named database record.
+        /// </summary>
+        /// <param name="cursor">A cursor handle</param>
+        /// <returns>1 if the current record is a named database, 0 otherwise</returns>
+        [DllImport(MDB_DLL_NAME, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int mdb_cursor_is_db(nint cursor);
 
         /// <summary>
         /// Retrieves key/data pairs from the database using a cursor.

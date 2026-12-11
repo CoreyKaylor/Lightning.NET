@@ -1142,4 +1142,86 @@ public class CursorTests : TestBase
             v2[^1].ShouldBe((byte)0xAB);
         }
     }
+
+    public void cursor_set_setkey_setrange_and_getbothrange_return_spans_in_single_call()
+    {
+        using var env = CreateEnvironment();
+        env.Open();
+        env.RunCursorScenario((_, _, c) =>
+        {
+            c.Put("k2"u8, "v1"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+            c.Put("k2"u8, "v3"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+            c.Put("k4"u8, "v9"u8, CursorPutOptions.None).ShouldBe(MDBResultCode.Success);
+
+            // Set(..., out value)
+            c.Set("k2"u8, out var setVal).ShouldBe(MDBResultCode.Success);
+            setVal.SequenceEqual("v1"u8).ShouldBeTrue();
+            c.Set("k3"u8, out var missSetVal).ShouldBe(MDBResultCode.NotFound);
+            missSetVal.IsEmpty.ShouldBeTrue();
+
+            // SetKey(..., out matchedKey, out value)
+            c.SetKey("k4"u8, out var skKey, out var skVal).ShouldBe(MDBResultCode.Success);
+            skKey.SequenceEqual("k4"u8).ShouldBeTrue();
+            skVal.SequenceEqual("v9"u8).ShouldBeTrue();
+            c.SetKey("k3"u8, out var missSkKey, out var missSkVal).ShouldBe(MDBResultCode.NotFound);
+            missSkKey.IsEmpty.ShouldBeTrue();
+            missSkVal.IsEmpty.ShouldBeTrue();
+
+            // Legacy tuple SetKey on miss must not return a dangling pointer
+            var (missRc, missTupleKey, missTupleVal) = c.SetKey("k3"u8);
+            missRc.ShouldBe(MDBResultCode.NotFound);
+            missTupleKey.IsEmpty.ShouldBeTrue();
+            missTupleVal.IsEmpty.ShouldBeTrue();
+
+            // SetRange(..., out matchedKey, out value)
+            c.SetRange("k3"u8, out var srKey, out var srVal).ShouldBe(MDBResultCode.Success);
+            srKey.SequenceEqual("k4"u8).ShouldBeTrue();
+            srVal.SequenceEqual("v9"u8).ShouldBeTrue();
+            c.SetRange("k9"u8, out var missSrKey, out var missSrVal).ShouldBe(MDBResultCode.NotFound);
+            missSrKey.IsEmpty.ShouldBeTrue();
+            missSrVal.IsEmpty.ShouldBeTrue();
+
+            // GetBothRange(..., out matchedValue)
+            c.GetBothRange("k2"u8, "v2"u8, out var gbrVal).ShouldBe(MDBResultCode.Success);
+            gbrVal.SequenceEqual("v3"u8).ShouldBeTrue();
+            c.GetBothRange("k2"u8, "v9"u8, out var missGbrVal).ShouldBe(MDBResultCode.NotFound);
+            missGbrVal.IsEmpty.ShouldBeTrue();
+        }, DatabaseOpenFlags.DuplicatesSort | DatabaseOpenFlags.Create);
+    }
+
+    public void cursor_is_database_distinguishes_named_subdatabases_from_regular_records()
+    {
+        using var env = CreateEnvironment(config: new EnvironmentConfiguration { MaxDatabases = 4 });
+        env.Open();
+
+        using (var tx = env.BeginTransaction())
+        {
+            using var q1 = tx.OpenDatabase("queue_a", new DatabaseConfiguration { Flags = DatabaseOpenFlags.Create });
+            using var q2 = tx.OpenDatabase("queue_b", new DatabaseConfiguration { Flags = DatabaseOpenFlags.Create });
+            tx.Put(q1, "msg1"u8, "payload1"u8).ShouldBe(MDBResultCode.Success);
+            tx.Commit().ShouldBe(MDBResultCode.Success);
+        }
+
+        using (var rtx = env.BeginTransaction(TransactionBeginFlags.ReadOnly))
+        {
+            // Main DB holds the named sub-database records
+            using var mainDb = rtx.OpenDatabase();
+            using var mainCursor = rtx.CreateCursor(mainDb);
+            mainCursor.IsDatabase.ShouldBeFalse(); // uninitialized
+
+            var dbNames = new System.Collections.Generic.List<string>();
+            while (mainCursor.Next() is (MDBResultCode.Success, var key, _))
+            {
+                mainCursor.IsDatabase.ShouldBeTrue();
+                dbNames.Add(UTF8.GetString(key.AsSpan().TrimEnd((byte)0)));
+            }
+            dbNames.ShouldBe(["queue_a", "queue_b"]);
+
+            // Regular records inside queue_a are NOT sub-databases
+            using var q1 = rtx.OpenDatabase("queue_a");
+            using var q1Cursor = rtx.CreateCursor(q1);
+            q1Cursor.First().resultCode.ShouldBe(MDBResultCode.Success);
+            q1Cursor.IsDatabase.ShouldBeFalse();
+        }
+    }
 }
