@@ -12,6 +12,8 @@ namespace LightningDB;
 /// </summary>
 public class DatabaseConfiguration
 {
+    internal static readonly DatabaseConfiguration Default = new();
+
     private IComparer<MDBValue>? _comparer;
     private IComparer<MDBValue>? _duplicatesComparer;
 
@@ -32,20 +34,34 @@ public class DatabaseConfiguration
     public DatabaseOpenFlags Flags { get; set; }
 
 
-    internal IDisposable ConfigureDatabase(LightningTransaction tx, LightningDatabase db)
+    internal IDisposable? ConfigureDatabase(LightningTransaction tx, LightningDatabase db)
     {
+        if (_comparer is null && _duplicatesComparer is null)
+            return null;
+
         var pinnedComparer = new ComparerKeepAlive();
-        if (_comparer != null)
+        try
         {
-            CompareFunction compare = Compare;
-            pinnedComparer.AddComparer(compare);
-            mdb_set_compare(tx._handle, db._handle, compare);
+            if (_comparer != null)
+            {
+                CompareFunction compare = Compare;
+                pinnedComparer.AddComparer(compare);
+                mdb_set_compare(tx._handle, db._handle, compare).ThrowOnError();
+            }
+
+            if (_duplicatesComparer != null)
+            {
+                CompareFunction dupCompare = IsDuplicate;
+                pinnedComparer.AddComparer(dupCompare);
+                mdb_set_dupsort(tx._handle, db._handle, dupCompare).ThrowOnError();
+            }
+        }
+        catch
+        {
+            pinnedComparer.Dispose();
+            throw;
         }
 
-        if (_duplicatesComparer == null) return pinnedComparer;
-        CompareFunction dupCompare = IsDuplicate;
-        pinnedComparer.AddComparer(dupCompare);
-        mdb_set_dupsort(tx._handle, db._handle, dupCompare);
         return pinnedComparer;
     }
 

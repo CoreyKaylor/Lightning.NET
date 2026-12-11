@@ -15,7 +15,7 @@ public sealed class LightningDatabase : IDisposable
     private readonly DatabaseConfiguration _configuration;
     private readonly bool _closeOnDispose;
     private readonly LightningTransaction _transaction;
-    private readonly IDisposable _pinnedConfig;
+    private readonly IDisposable? _pinnedConfig;
 
     /// <summary>
     /// Creates a LightningDatabase instance.
@@ -34,9 +34,20 @@ public sealed class LightningDatabase : IDisposable
         _closeOnDispose = closeOnDispose;
         Environment = transaction.Environment;
         _transaction = transaction;
-        mdb_dbi_open(transaction._handle, name, _configuration.Flags, out _handle).ThrowOnError();
-        _pinnedConfig = _configuration.ConfigureDatabase(transaction, this);
+        try
+        {
+            mdb_dbi_open(transaction._handle, name, _configuration.Flags, out _handle).ThrowOnError();
+            _pinnedConfig = _configuration.ConfigureDatabase(transaction, this);
+        }
+        catch
+        {
+            GC.SuppressFinalize(this);
+            throw;
+        }
+
         IsOpened = true;
+        if (!_closeOnDispose && _pinnedConfig is null)
+            GC.SuppressFinalize(this);
     }
 
     /// <summary>

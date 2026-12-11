@@ -87,7 +87,7 @@ public sealed class LightningTransaction : IDisposable
     /// <returns>Created database wrapper.</returns>
     public LightningDatabase OpenDatabase(bool closeOnDispose = false)
     {
-        return OpenDatabaseImpl(null, new DatabaseConfiguration(), closeOnDispose);
+        return OpenDatabaseImpl(null, DatabaseConfiguration.Default, closeOnDispose);
     }
 
     /// <summary>
@@ -109,7 +109,7 @@ public sealed class LightningTransaction : IDisposable
     /// <returns>Created database wrapper.</returns>
     public LightningDatabase OpenDatabase(string name, bool closeOnDispose = false)
     {
-        return OpenDatabaseImpl(name, new DatabaseConfiguration(), closeOnDispose);
+        return OpenDatabaseImpl(name, DatabaseConfiguration.Default, closeOnDispose);
     }
 
     /// <summary>
