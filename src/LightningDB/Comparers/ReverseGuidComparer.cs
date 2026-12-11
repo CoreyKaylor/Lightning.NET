@@ -2,6 +2,9 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+#if NET7_0_OR_GREATER
+using System.Runtime.InteropServices;
+#endif
 
 namespace LightningDB.Comparers;
 
@@ -15,13 +18,19 @@ namespace LightningDB.Comparers;
 /// GUIDs are compared as raw byte sequences from first byte to last, then reversed.
 /// </remarks>
 public sealed class ReverseGuidComparer : IComparer<MDBValue>
+#if NET7_0_OR_GREATER
+    , INativeComparer
+#endif
 {
     public static readonly ReverseGuidComparer Instance = new();
 
     private ReverseGuidComparer() { }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Compare(MDBValue x, MDBValue y)
+    public int Compare(MDBValue x, MDBValue y) => CompareCore(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareCore(MDBValue x, MDBValue y)
     {
         var left = x.AsSpan();
         var right = y.AsSpan();
@@ -45,4 +54,11 @@ public sealed class ReverseGuidComparer : IComparer<MDBValue>
 
         return right.SequenceCompareTo(left);
     }
+
+#if NET7_0_OR_GREATER
+    unsafe delegate* unmanaged[Cdecl]<MDBValue*, MDBValue*, int> INativeComparer.NativeComparePointer => &CompareNative;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int CompareNative(MDBValue* x, MDBValue* y) => CompareCore(*x, *y);
+#endif
 }

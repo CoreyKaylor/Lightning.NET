@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+#if NET7_0_OR_GREATER
+using System.Runtime.InteropServices;
+#endif
 
 namespace LightningDB.Comparers;
 
@@ -8,16 +12,28 @@ namespace LightningDB.Comparers;
 /// Longer values sort before shorter values.
 /// </summary>
 public sealed class ReverseLengthComparer : IComparer<MDBValue>
+#if NET7_0_OR_GREATER
+    , INativeComparer
+#endif
 {
     public static readonly ReverseLengthComparer Instance = new();
 
     private ReverseLengthComparer() { }
 
-    public int Compare(MDBValue x, MDBValue y)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int Compare(MDBValue x, MDBValue y) => CompareCore(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareCore(MDBValue x, MDBValue y)
     {
-        var left = x.AsSpan();
-        var right = y.AsSpan();
-        var lengthCmp = right.Length.CompareTo(left.Length);
-        return lengthCmp != 0 ? lengthCmp : right.SequenceCompareTo(left);
+        var lengthCmp = y.Length.CompareTo(x.Length);
+        return lengthCmp != 0 ? lengthCmp : y.AsSpan().SequenceCompareTo(x.AsSpan());
     }
+
+#if NET7_0_OR_GREATER
+    unsafe delegate* unmanaged[Cdecl]<MDBValue*, MDBValue*, int> INativeComparer.NativeComparePointer => &CompareNative;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int CompareNative(MDBValue* x, MDBValue* y) => CompareCore(*x, *y);
+#endif
 }

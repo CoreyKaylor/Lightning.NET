@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+#if NET7_0_OR_GREATER
+using System.Runtime.InteropServices;
+#endif
 
 namespace LightningDB.Comparers;
 
@@ -9,22 +13,33 @@ namespace LightningDB.Comparers;
 /// Falls back to bitwise comparison for other sizes.
 /// </summary>
 public sealed class SignedIntegerComparer : IComparer<MDBValue>
+#if NET7_0_OR_GREATER
+    , INativeComparer
+#endif
 {
     public static readonly SignedIntegerComparer Instance = new();
 
     private SignedIntegerComparer() { }
 
-    public int Compare(MDBValue x, MDBValue y)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int Compare(MDBValue x, MDBValue y) => CompareCore(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe int CompareCore(MDBValue x, MDBValue y)
     {
-        var left = x.AsSpan();
-        var right = y.AsSpan();
+        if (x.size == 4 && y.size == 4)
+            return Unsafe.ReadUnaligned<int>(x.data).CompareTo(Unsafe.ReadUnaligned<int>(y.data));
 
-        if (left.Length == 4 && right.Length == 4)
-            return x.Read<int>().CompareTo(y.Read<int>());
+        if (x.size == 8 && y.size == 8)
+            return Unsafe.ReadUnaligned<long>(x.data).CompareTo(Unsafe.ReadUnaligned<long>(y.data));
 
-        if (left.Length == 8 && right.Length == 8)
-            return x.Read<long>().CompareTo(y.Read<long>());
-
-        return left.SequenceCompareTo(right);
+        return x.AsSpan().SequenceCompareTo(y.AsSpan());
     }
+
+#if NET7_0_OR_GREATER
+    unsafe delegate* unmanaged[Cdecl]<MDBValue*, MDBValue*, int> INativeComparer.NativeComparePointer => &CompareNative;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int CompareNative(MDBValue* x, MDBValue* y) => CompareCore(*x, *y);
+#endif
 }

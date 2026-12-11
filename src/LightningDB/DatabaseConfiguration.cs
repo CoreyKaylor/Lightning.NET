@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using LightningDB.Comparers;
 using LightningDB.Native;
 using static LightningDB.Native.Lmdb;
 
@@ -34,31 +35,51 @@ public class DatabaseConfiguration
     public DatabaseOpenFlags Flags { get; set; }
 
 
-    internal IDisposable? ConfigureDatabase(LightningTransaction tx, LightningDatabase db)
+    internal unsafe IDisposable? ConfigureDatabase(LightningTransaction tx, LightningDatabase db)
     {
         if (_comparer is null && _duplicatesComparer is null)
             return null;
 
-        var pinnedComparer = new ComparerKeepAlive();
+        ComparerKeepAlive? pinnedComparer = null;
         try
         {
             if (_comparer != null)
             {
-                CompareFunction compare = Compare;
-                pinnedComparer.AddComparer(compare);
-                mdb_set_compare(tx._handle, db._handle, compare).ThrowOnError();
+#if NET7_0_OR_GREATER
+                if (_comparer is INativeComparer nativeComparer)
+                {
+                    mdb_set_compare(tx._handle, db._handle, nativeComparer.NativeComparePointer).ThrowOnError();
+                }
+                else
+#endif
+                {
+                    pinnedComparer ??= new ComparerKeepAlive();
+                    CompareFunction compare = Compare;
+                    pinnedComparer.AddComparer(compare);
+                    mdb_set_compare(tx._handle, db._handle, compare).ThrowOnError();
+                }
             }
 
             if (_duplicatesComparer != null)
             {
-                CompareFunction dupCompare = IsDuplicate;
-                pinnedComparer.AddComparer(dupCompare);
-                mdb_set_dupsort(tx._handle, db._handle, dupCompare).ThrowOnError();
+#if NET7_0_OR_GREATER
+                if (_duplicatesComparer is INativeComparer nativeDupComparer)
+                {
+                    mdb_set_dupsort(tx._handle, db._handle, nativeDupComparer.NativeComparePointer).ThrowOnError();
+                }
+                else
+#endif
+                {
+                    pinnedComparer ??= new ComparerKeepAlive();
+                    CompareFunction dupCompare = IsDuplicate;
+                    pinnedComparer.AddComparer(dupCompare);
+                    mdb_set_dupsort(tx._handle, db._handle, dupCompare).ThrowOnError();
+                }
             }
         }
         catch
         {
-            pinnedComparer.Dispose();
+            pinnedComparer?.Dispose();
             throw;
         }
 

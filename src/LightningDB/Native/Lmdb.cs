@@ -639,6 +639,13 @@ public static partial class Lmdb
     public static partial MDBResultCode mdb_set_compare(nint txn, uint dbi, CompareFunction cmp);
 
     /// <summary>
+    /// Sets a custom key comparison function pointer for a database.
+    /// </summary>
+    [LibraryImport(MDB_DLL_NAME)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial MDBResultCode mdb_set_compare(nint txn, uint dbi, delegate* unmanaged[Cdecl]<MDBValue*, MDBValue*, int> cmp);
+
+    /// <summary>
     /// Sets a custom data comparison function for a database with MDB_DUPSORT.
     /// </summary>
     /// <param name="txn">A transaction handle</param>
@@ -648,6 +655,13 @@ public static partial class Lmdb
     [LibraryImport(MDB_DLL_NAME)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial MDBResultCode mdb_set_dupsort(nint txn, uint dbi, CompareFunction cmp);
+
+    /// <summary>
+    /// Sets a custom data comparison function pointer for a database with MDB_DUPSORT.
+    /// </summary>
+    [LibraryImport(MDB_DLL_NAME)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial MDBResultCode mdb_set_dupsort(nint txn, uint dbi, delegate* unmanaged[Cdecl]<MDBValue*, MDBValue*, int> cmp);
 
     /// <summary>
     /// Compares two data items according to a database's key comparison function.
